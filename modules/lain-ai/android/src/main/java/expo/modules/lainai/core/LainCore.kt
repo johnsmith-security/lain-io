@@ -279,6 +279,7 @@ object LainCore {
     Log.i(TAG, "generate (streaming): ${prompt.length} chars, loaded=$isLoaded")
     cancelUnload()
     if (!ensureLoaded()) throw IllegalStateException("Load the Lain model before sending a message.")
+    val startedAt = System.currentTimeMillis()
     val full = StringBuilder()
     var mode = if (speak) 0 else -1 // 0 undecided, 1 speaking, -1 silent
     var sink: Sink? = null
@@ -302,6 +303,7 @@ object LainCore {
         said += cut
         if (sentence.contains("CALL") || sentence.contains('{')) { mode = -1; return }
         if (sentence.isNotBlank()) {
+          if (said == cut) Log.i(TAG, "first sentence to the voice after ${System.currentTimeMillis() - startedAt} ms")
           sink?.append(speakableText(sentence.trim()))
           emit("onReplyText", mapOf("text" to full.substring(0, said).trim()))
         }
@@ -314,6 +316,7 @@ object LainCore {
           val active = conversation ?: throw IllegalStateException("Load the Lain model before sending a message.")
           active.sendMessageAsync(prompt).collect { message -> full.append(message.toString()); feed(false) }
           feed(true)
+          Log.i(TAG, "reply complete after ${System.currentTimeMillis() - startedAt} ms (${full.length} chars, spoken=${sink != null})")
           full.toString().trim()
         }
       }
@@ -345,7 +348,13 @@ object LainCore {
   }
 
   /** A fresh conversation on the loaded engine with a new system prompt. Cheap: the weights stay. */
-  suspend fun reset(systemPrompt: String) = model.withLock {
+  suspend fun reset(systemPrompt: String) {
+    // From outside the app the model may not be loaded yet: load the last one, then restart its conversation.
+    if (!ensureLoaded()) throw IllegalStateException("Load the Lain model first.")
+    resetLocked(systemPrompt)
+  }
+
+  private suspend fun resetLocked(systemPrompt: String) = model.withLock {
     withContext(Dispatchers.IO) {
       val active = engine ?: throw IllegalStateException("Load the Lain model first.")
       conversation?.close()

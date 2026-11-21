@@ -12,6 +12,14 @@ import { CHAT_ID, converse, systemPromptFor } from './brain';
 
 let started = false;
 
+/** A failure as she would say it (native messages like "Call to function … rejected" stay in the log). */
+function spokenError(raw: string): string {
+  if (/load the lain model|has not finished downloading/i.test(raw)) return 'My model isn\'t ready. Open Lain IO and load me, then ask again.';
+  if (/memory/i.test(raw)) return 'There isn\'t enough free memory for me right now. Close a few apps and try again.';
+  if (/timed? ?out/i.test(raw)) return 'That took too long. Try asking again.';
+  return 'Something went wrong on my side. Try asking again.';
+}
+
 async function database(): Promise<LainDb> {
   try { return getDb(); } catch { return initDb(); }
 }
@@ -36,7 +44,9 @@ async function handle(id: string, text: string, locked: boolean) {
     void save('lain', turn.answer);
     reply(turn.answer, turn.pending?.question ?? null, turn.ran, turn.spoken);
   } catch (failure) {
-    reply(errorMessage(failure, 'Lain could not answer right now.').slice(0, 180));
+    // She says something short in her own voice; the details go to the log, never to the speaker.
+    console.warn('[Lain headless] request failed', failure);
+    reply(spokenError(errorMessage(failure, '')));
   }
 }
 

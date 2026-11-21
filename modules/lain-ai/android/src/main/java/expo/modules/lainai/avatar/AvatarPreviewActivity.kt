@@ -46,7 +46,7 @@ class AvatarPreviewActivity : Activity() {
       kotlinx.coroutines.MainScope().launch {
         val reply = runCatching { expo.modules.lainai.core.LainCore.ask(ask, locked = false) }
         android.util.Log.i("LainPreview", "ask \"$ask\" → $reply")
-        reply.getOrNull()?.let { expo.modules.lainai.core.LainCore.speak(it.answer) }
+        reply.getOrNull()?.takeIf { !it.spoken }?.let { expo.modules.lainai.core.LainCore.speak(it.answer) }
       }
     } else handler.post(cycle)
   }

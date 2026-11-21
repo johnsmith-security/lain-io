@@ -114,6 +114,54 @@ When the facts change, from Settings, another device or the `remember` tool, the
 - It runs on the phone after the tap, because the model can't run in the background.
 - From 5:00 to 12:00 the Lain tab also shows a **Morning brief** button. Saying "good morning" or "brief me" works too.
 
+## 3b. Faster, and more she can do ✓ (2026-11-22)
+
+What was missing compared with Google Assistant, first two groups.
+
+**Talking like an assistant.**
+- **Streaming** (`LainCore.generateStream`, `LainVoice.Stream`): a plain-talk reply is spoken sentence by sentence as the model writes it. A reply that looks like a tool call stays silent. When tools are offered, the first reply is held back until it is known not to be a claimed action.
+- **Talking over her** (`core/BargeIn.kt`): while she speaks in a conversation (the panel, or the Lain tab after a spoken message), the microphone listens through the phone's echo canceller. A voice 14 dB above what leaks of hers, for 240 ms, stops her and she listens.
+- **Conversation mode:** after each answer she listens again (panel and Lain tab), until you say nothing.
+
+**The router** (`assistant/router.ts`). A 2B model picks reliably from a few tools, not 21. Each message carries only the tools its words point to (keyword triggers, at most 6, no extra model call), in a `[Context …]` block with the time that she is told not to read out. Small talk gets no tools.
+
+**New tools** (`PhoneControl.kt`, `assistant/calc.ts`):
+
+| Tool | Does | Asks first |
+|---|---|---|
+| `call` | Finds the contact (`READ_CONTACTS`) and calls (`CALL_PHONE`), or opens the dialer | ✓ |
+| `text` | Opens the messaging app with the text written; the user sends it | (the user sends) |
+| `flashlight` | On or off | |
+| `volume` | Up, down, mute, or a level; media, ring or alarm | |
+| `do_not_disturb` | On or off, optionally for a while (a silent notice ends it); needs the user's OK in settings once | |
+| `open_app` | Opens the installed app whose name matches | |
+| `navigate` | Directions in the maps app | |
+| `music` | Play, pause, next, previous (media keys), or play an artist or song in the music app | |
+| `clock` | Cancel the timer, dismiss or snooze the alarm, show alarms or timers | |
+| `calculate` | Exact arithmetic, spoken forms too ("15 percent of 80") | |
+| `convert` | Length, weight, volume, speed, temperature, time, data | |
+
+Over the lock screen, `call`, `text` and `open_app` refuse like the other private tools.
+
+**Accuracy.**
+- `assistant/evalCases.ts` lists 50 requests with the expected tool.
+- `npm run test:assistant` checks that the router offers the right tool for each (all 50) and runs the parser, calculator and converter tests.
+- `assistant/eval.ts` runs the same 50 through the real model on the phone over adb and logs which tool it called.
+- Measures taken:
+  - The parser accepts the near-misses E2B writes: `name {json}`, CALL with unclosed JSON, invented RESULT lines.
+  - When she claims an action or repeats the request instead of calling, she is nudged once.
+  - Worked examples are written as a short user/assistant exchange.
+- Results on the Pixel (E2B, 2026-11-22), with each request in a fresh conversation:
+
+  | | Right tool | Time per reply |
+  |---|---|---|
+  | First prompt, router | 68% | 4.5 s |
+  | Context block, examples, nudge, lenient parser, router | **94%** | 3.2 s |
+  | The same, all 21 tools listed | 88% | 4.9 s |
+
+  The router is worth 6 points and about a third of the time. The 85% bar is met, so 1b and 1c (constrained decoding, fine-tune) can wait. LiteRT-LM 0.19 also has native tool calling (`ConversationConfig.tools`, `OpenApiTool`), but its tool list is fixed per conversation, which doesn't fit the per-message router.
+- Streaming, measured with a long chat reply: she starts speaking 4.4 s after the request; the whole reply takes 8.2 s.
+
 ## 4. Later steps (not built)
 
 4. **VoiceInteractionService.** Planned in detail, together with the 3D overlay, the live wallpaper and the widget, in [PLAN-3d-widget.md](PLAN-3d-widget.md). It replaces the trampoline activity:
