@@ -69,7 +69,12 @@ export async function dayPlan(env: ToolEnv, offsetDays = 0): Promise<{ day: stri
   const from = startOfDay(env.now) + offsetDays * 86_400_000;
   const to = from + 86_400_000;
   const day = new Date(from).toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long' });
-  const reminders = env.db.lain.listReminders().filter((r) => r.at >= from && r.at < to).map((r) => `${hhmm(r.at)} ${r.text}`);
+  // Reminders arrive from the database in the background; when the app was closed (the panel woke
+  // it), give them a moment, and fall back to the ones scheduled on this phone.
+  let saved = env.db.lain.listReminders();
+  for (let i = 0; i < 10 && !saved.length; i++) { await new Promise((r) => setTimeout(r, 150)); saved = env.db.lain.listReminders(); }
+  const scheduled = saved.length ? [] : (LainAi?.listNotices?.() ?? []).filter((n) => n.id.startsWith('r:')).map((n) => ({ at: n.at, text: n.body || n.title }));
+  const reminders = [...saved, ...scheduled].filter((r) => r.at >= from && r.at < to && r.text).map((r) => `${hhmm(r.at)} ${r.text}`);
   let events: string[] = [];
   let calendar: 'ok' | 'off' | 'unavailable' = 'unavailable';
   if (LainAi?.calendarEvents) {

@@ -65,6 +65,18 @@ check('strip context echo', stripToolSyntax('[Context, not to be read out. Now: 
 check('strip', stripToolSyntax('Done. CALL {"tool":"x"}') === 'Done.');
 check('approval', readApproval('yes please') === true && readApproval('no') === false && readApproval('what?') === null);
 
+// ---- the app looks it up when she won't (read-only questions only) ----
+import { directCall } from '../src/features/lain/assistant/direct';
+const dc = (said: string) => directCall(said, pickTools(said));
+check('agenda tomorrow', JSON.stringify(dc("what's on my agenda tomorrow")) === '{"tool":"my_day","args":{"day":"tomorrow"}}', JSON.stringify(dc("what's on my agenda tomorrow")));
+check('weather in Tokyo', dc('what is the weather in Tokyo tomorrow?')?.args.place === 'Tokyo');
+check('weather here', dc("what's the weather like")?.args.place === undefined && dc("what's the weather like")?.tool === 'weather');
+check('who texted me', dc('who texted me')?.tool === 'notifications');
+check('wikipedia topic', dc('who was Alan Turing')?.args.topic === 'Alan Turing');
+check('sum', dc("what's 15% of 80")?.tool === 'calculate');
+check('never an action', dc('set a timer for 10 minutes') === null && dc('call mum') === null && dc('post hello') === null);
+check('not about herself', dc('tell me about yourself') === null && dc('how are you') === null);
+
 // ---- times ----
 const now = new Date(2026, 10, 21, 9, 30).getTime();
 check('in 20 minutes', parseWhen({ in_minutes: 20 }, now) === now + 20 * 60_000);

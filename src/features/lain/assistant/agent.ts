@@ -1,6 +1,7 @@
 // The tool loop (docs/PLAN-assistant.md §1): the model answers, or asks for a tool; the app runs
 // it and hands back a RESULT; the model answers from that. A tool that acts as the user stops the
 // loop and waits for the user's yes (see resolvePending).
+import { directCall } from './direct';
 import { parseToolCall, stripToolSyntax, type ToolCall } from './protocol';
 import type { Tool, ToolEnv } from './tools';
 
@@ -33,8 +34,14 @@ export async function firstReply(generate: Generate, input: string, offered: str
   const said = input.split('\n').pop()!.trim().toLowerCase();
   const echoed = reply.trim().toLowerCase().startsWith(said.slice(0, Math.max(4, said.length - 2)));
   const readContext = /^\s*\[?\s*context\b/i.test(reply);
-  if (!CLAIMS.test(reply) && !echoed && !readContext && !/\bRESULT\b/.test(reply)) return reply;
-  return generate(NUDGE);
+  // A plain question (agenda, weather, notifications, a topic, a sum) the model answered without
+  // looking: the app looks it up instead, and she answers from the RESULT.
+  const direct = directCall(said, offered);
+  const asCall = (c: ToolCall) => `CALL ${JSON.stringify(c)}`;
+  if (!CLAIMS.test(reply) && !echoed && !readContext && !/\bRESULT\b/.test(reply)) return direct ? asCall(direct) : reply;
+  const second = await generate(NUDGE);
+  if (parseToolCall(second, known) || !direct) return second;
+  return asCall(direct);
 }
 
 async function follow(generate: Generate, first: string, env: ToolEnv, tools: Toolbox, ran: string[]): Promise<Turn> {

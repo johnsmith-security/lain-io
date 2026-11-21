@@ -49,7 +49,7 @@ type LainAiNative = {
   /** Replaces any notice with the same id. `url` (lainio://…) opens when it's tapped. */
   scheduleNotice?(id: string, atMs: number, title: string, body: string, url: string, daily: boolean): boolean;
   cancelNotice?(id: string): boolean;
-  listNotices?(): Array<{ id: string; at: number; title: string; daily: boolean }>;
+  listNotices?(): Array<{ id: string; at: number; title: string; body?: string; daily: boolean }>;
   getAssistantStatus?(): { isDefault: boolean; canNotify: boolean };
   openAssistantSettings?(): Promise<boolean>;
   // ---- Lain outside the app (docs/PLAN-3d-widget.md; native build from 2026-11-21) ----

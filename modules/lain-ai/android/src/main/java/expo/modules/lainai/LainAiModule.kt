@@ -185,7 +185,7 @@ class LainAiModule : Module() {
     Function("cancelNotice") { id: String -> LainAssistant.cancel(context(), id); true }
 
     Function("listNotices") {
-      LainAssistant.list(context()).map { mapOf("id" to it.id, "at" to it.at.toDouble(), "title" to it.title, "daily" to it.daily) }
+      LainAssistant.list(context()).map { mapOf("id" to it.id, "at" to it.at.toDouble(), "title" to it.title, "body" to it.body, "daily" to it.daily) }
     }
 
     Function("getAssistantStatus") {
