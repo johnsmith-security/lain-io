@@ -70,8 +70,8 @@ object LainSurfaces {
     val bust = p.getBoolean("wallpaperBust", false)
     val side = when (p.getString("wallpaperSide", "right")) { "left" -> -1.0; "center" -> 0.0; else -> 1.0 }
     // Low and to one side, so the clock and the icons don't cover her face.
-    return if (bust) Framing(bust = true, shiftX = side * 0.32, shiftY = -0.42, zoom = 0.8)
-    else Framing(bust = false, shiftX = side * 0.4, shiftY = -0.22, zoom = 1.05)
+    return if (bust) Framing(bust = true, shiftX = side * 0.45, shiftY = 0.2, zoom = 0.6, span = 0.5)
+    else Framing(bust = false, shiftX = side * 0.45, shiftY = 0.14, zoom = 0.5)
   }
 
   fun setWallpaperFraming(context: Context, framing: Map<String, Any?>) {

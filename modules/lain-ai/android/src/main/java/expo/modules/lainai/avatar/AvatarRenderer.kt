@@ -126,6 +126,8 @@ class AvatarRenderer(private val context: Context, framing: Framing = Framing(),
   private var minY = 0.0
   private var headY = 0.0
   private var cameraDistance = 7.0
+  /** How far she stands to the side (model units), from Framing.shiftX. */
+  private var sideways = 0.0
 
   var framing: Framing = framing
     set(value) { field = value; fitCamera() }
@@ -187,6 +189,7 @@ class AvatarRenderer(private val context: Context, framing: Framing = Framing(),
       }
       override fun onResized(w: Int, h: Int) {
         width = max(1, w); height = max(1, h)
+        Log.i(TAG, "surface ${w}×${h}")
         view.viewport = Viewport(0, 0, width, height)
         fitCamera()
       }
@@ -282,7 +285,7 @@ class AvatarRenderer(private val context: Context, framing: Framing = Framing(),
   /** The avatar group's spin × the model's fit (AvatarScene: scale 2.5 / largest side, centred). */
   private fun rootMatrix(): FloatArray {
     val fit = Mat4.compose(Vec3(-center.x * scale, -center.y * scale, -center.z * scale), Quat(), Vec3(scale, scale, scale))
-    val spin = Mat4.compose(Vec3(), Quat().setAxisAngle(Vec3(0.0, 1.0, 0.0), yaw), Vec3(1.0, 1.0, 1.0))
+    val spin = Mat4.compose(Vec3(sideways, 0.0, 0.0), Quat().setAxisAngle(Vec3(0.0, 1.0, 0.0), yaw), Vec3(1.0, 1.0, 1.0))
     return spin.times(fit).m.map { it.toFloat() }.toFloatArray()
   }
 
@@ -319,7 +322,10 @@ class AvatarRenderer(private val context: Context, framing: Framing = Framing(),
     cameraDistance = distance
     camera.setProjection(fov, aspect, max(distance - spinRadius * 3, 0.01), distance + spinRadius * 8, Camera.Fov.VERTICAL)
     camera.lookAt(0.0, targetY, distance, 0.0, targetY, 0.0, 0.0, 1.0, 0.0)
-    camera.setShift(-f.shiftX, -f.shiftY)
+    // Up/down: shift the image (Filament moves it opposite to the shift). Sideways: move her in the
+    // scene by that fraction of the half-width at her distance (a sideways shift didn't show).
+    camera.setShift(0.0, -f.shiftY)
+    sideways = f.shiftX * distance * tan(horizontal / 2)
     applyFog()
   }
 
