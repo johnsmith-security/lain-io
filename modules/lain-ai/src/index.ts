@@ -101,6 +101,8 @@ type LainAiNative = {
   openNotificationAccess?(): Promise<boolean>;
   listNotifications?(app: string | null, limit: number): Promise<Array<{ key: string; app: string; title: string; text: string; at: number; canReply: boolean; conversation: boolean }>>;
   replyToNotification?(key: string, text: string): Promise<boolean>;
+  /** The status bar's height in dp (works even when the JS started without a screen). */
+  statusBarHeight?(): number;
   /** The native avatar view is in this build. */
   hasAvatarView?(): boolean;
   addListener(event: string, listener: (event: any) => void): EventSubscription;

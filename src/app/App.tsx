@@ -14,6 +14,7 @@ import { LainProvider } from '../features/lain/LainProvider';
 import { C } from '../theme/colors';
 import { common } from '../theme/common';
 import { ThemeProvider } from '../theme/ThemeProvider';
+import { LainAi } from '../../modules/lain-ai/src';
 import { AppShell } from './AppShell';
 import { clearDrafts } from './drafts';
 import { KeyboardProvider } from './keyboard';
@@ -66,8 +67,18 @@ function SessionGate() {
   return session ? <AppShell /> : <AuthScreen />;
 }
 
+/**
+ * Room for Android's status bar. StatusBar.currentHeight is 0 when the JS runtime started before
+ * any screen (the assistant panel or widget woke the app), so ask Android directly then.
+ */
+function statusBarInset(): number {
+  if (Platform.OS !== 'android') return 0;
+  if (StatusBar.currentHeight) return StatusBar.currentHeight;
+  try { return LainAi?.statusBarHeight?.() ?? 24; } catch { return 24; }
+}
+
 const styles = themedStyles(() => StyleSheet.create({
-  safe: { flex: 1, paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight : 0 },
+  safe: { flex: 1, paddingTop: statusBarInset() },
   centered: { alignItems: 'center', justifyContent: 'center' },
   fill: { flex: 1 },
 }));

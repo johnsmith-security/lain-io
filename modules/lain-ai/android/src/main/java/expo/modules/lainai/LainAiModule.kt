@@ -55,6 +55,16 @@ class LainAiModule : Module() {
     }
     Function("hasAvatarView") { true }
 
+    /**
+     * The status bar's height in dp, from Android's resources. React Native's StatusBar.currentHeight
+     * is 0 when its JS started before any screen (the assistant panel woke the app).
+     */
+    Function("statusBarHeight") {
+      val res = context().resources
+      val id = res.getIdentifier("status_bar_height", "dimen", "android")
+      if (id > 0) res.getDimensionPixelSize(id) / res.displayMetrics.density else 24f
+    }
+
     // Several models can be installed side by side (stock Gemma, the Lain fine-tune); each is one
     // .litertlm file in files/models, named by the JS model registry.
     Function("getModelStatus") { fileName: String? ->
