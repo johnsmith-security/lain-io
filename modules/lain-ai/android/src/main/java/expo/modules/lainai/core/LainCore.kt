@@ -572,12 +572,34 @@ object LainCore {
       .startTask(com.facebook.react.jstasks.HeadlessJsTaskConfig(name, data, timeoutMs, true))
   }
 
-  /** Developer measurement of tool choice (eval.ts); results go to the log. */
-  suspend fun runEval(mode: String) {
+  /** The model to put back after an eval that switched models. */
+  private var evalRestore: String? = null
+
+  /**
+   * Developer measurement of tool choice (eval.ts); results go to the log. [modelFile] (a file in
+   * files/models) evaluates that model instead of the loaded one; [endEval] loads the user's back.
+   */
+  suspend fun runEval(mode: String, modelFile: String?) {
     wakeBrain()
     withTimeout(30_000) { while (!brainReady) delay(100) }
     if (!ensureLoaded()) error("no model to evaluate")
-    startTask("LainEval", mapOf("mode" to mode), 30 * 60_000L)
+    if (modelFile != null) {
+      val file = File(app.filesDir, "models/$modelFile")
+      require(file.isFile) { "no model file $modelFile" }
+      if (file.absolutePath != loadedPath) {
+        evalRestore = loadedPath
+        Log.i(TAG, "eval: switching to $modelFile")
+        load(file.absolutePath, prefs().getString(PREF_LAST_PROMPT, null))
+      }
+    }
+    startTask("LainEval", mapOf("mode" to mode, "model" to (loadedPath?.let { File(it).name } ?: "?")), 30 * 60_000L)
+  }
+
+  suspend fun endEval() {
+    val restore = evalRestore ?: return
+    evalRestore = null
+    Log.i(TAG, "eval: loading ${File(restore).name} back")
+    load(restore, prefs().getString(PREF_LAST_PROMPT, null))
   }
 
   /** Starts React Native without an activity, so its JS (and the brain) runs. */

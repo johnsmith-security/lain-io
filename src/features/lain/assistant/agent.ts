@@ -32,7 +32,8 @@ export async function firstReply(generate: Generate, input: string, offered: str
   if (!offered.length || parseToolCall(reply, known)) return reply;
   const said = input.split('\n').pop()!.trim().toLowerCase();
   const echoed = reply.trim().toLowerCase().startsWith(said.slice(0, Math.max(4, said.length - 2)));
-  if (!CLAIMS.test(reply) && !echoed && !/\bRESULT\b/.test(reply)) return reply;
+  const readContext = /^\s*\[?\s*context\b/i.test(reply);
+  if (!CLAIMS.test(reply) && !echoed && !readContext && !/\bRESULT\b/.test(reply)) return reply;
   return generate(NUDGE);
 }
 

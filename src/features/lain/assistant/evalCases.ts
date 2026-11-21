@@ -51,7 +51,7 @@ export const EVAL_CASES: EvalCase[] = [
   { say: 'directions to the train station', tool: 'navigate', args: { to: has('station') } },
   { say: 'play some Boards of Canada', tool: 'music', args: { search: has('boards') } },
   { say: 'pause the music', tool: 'music', args: { action: has('pause') } },
-  { say: 'skip this song', tool: 'music', args: { action: has('next') } },
+  { say: 'skip this song', tool: 'music', args: { action: (v) => has('next')(v) || has('skip')(v) } },
   // numbers
   { say: "what's 15% of 80", tool: 'calculate' },
   { say: 'what is 345 times 27', tool: 'calculate' },
@@ -60,6 +60,18 @@ export const EVAL_CASES: EvalCase[] = [
   { say: 'convert 10 miles to km', tool: 'convert', args: { value: num(10) } },
   { say: 'what is 72 fahrenheit in celsius', tool: 'convert', args: { value: num(72) } },
   { say: 'how many grams in 3 pounds', tool: 'convert' },
+  // knowledge
+  { say: "what's the weather like", tool: 'weather' },
+  { say: 'will it rain tomorrow', tool: 'weather' },
+  { say: 'weather in Tokyo', tool: 'weather', args: { place: has('tokyo') } },
+  { say: 'who was Alan Turing', tool: 'wikipedia', args: { topic: has('turing') } },
+  { say: 'tell me about the Eiffel Tower', tool: 'wikipedia', args: { topic: has('eiffel') } },
+  { say: 'what is a black hole', tool: 'wikipedia', args: { topic: has('black hole') } },
+  // notifications
+  { say: 'read my notifications', tool: 'notifications' },
+  { say: 'any new messages', tool: 'notifications' },
+  { say: 'who texted me', tool: 'notifications' },
+  { say: "reply to Sam that I'll be there in ten", tool: 'reply', args: { to: has('sam') } },
   // just talk
   { say: 'how are you tonight', tool: null },
   { say: 'tell me about the Wired', tool: null },

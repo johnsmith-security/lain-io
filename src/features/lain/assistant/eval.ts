@@ -16,7 +16,7 @@ import { parseToolCall } from './protocol';
 import { pickTools } from './router';
 import { TOOL_NAMES, toolsLine } from './tools';
 
-export async function runEval(db: LainDb, mode: 'routed' | 'all') {
+export async function runEval(db: LainDb, mode: 'routed' | 'all', model = '?') {
   if (!LainAi?.resetConversation) throw new Error('needs a native build with resetConversation');
   const settings = (db.settings.get() ?? {}) as Settings;
   const system = systemPromptFor(db, settings, LainAi.getBasePrompt?.() ?? '', []);
@@ -44,5 +44,6 @@ export async function runEval(db: LainDb, mode: 'routed' | 'all') {
     brain.promptKey = 'unknown';
   });
   const n = EVAL_CASES.length;
-  console.info(`[Lain eval ${mode}] RESULT tool ${toolRight}/${n} (${Math.round((toolRight / n) * 100)}%), tool+args ${argsRight}/${n} (${Math.round((argsRight / n) * 100)}%), ${Math.round(totalMs / n)} ms per reply`);
+  await (LainAi as { endEval?: () => Promise<boolean> }).endEval?.().catch(() => undefined);
+  console.info(`[Lain eval ${mode}] RESULT ${model}: tool ${toolRight}/${n} (${Math.round((toolRight / n) * 100)}%), tool+args ${argsRight}/${n} (${Math.round((argsRight / n) * 100)}%), ${Math.round(totalMs / n)} ms per reply`);
 }

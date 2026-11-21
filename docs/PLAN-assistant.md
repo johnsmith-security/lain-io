@@ -158,9 +158,26 @@ Over the lock screen, `call`, `text` and `open_app` refuse like the other privat
   | First prompt, router | 68% | 4.5 s |
   | Context block, examples, nudge, lenient parser, router | **94%** | 3.2 s |
   | The same, all 21 tools listed | 88% | 4.9 s |
+  | 25 tools, 60 requests (weather, Wikipedia, notifications added), router | 88–90% (two runs) | 3.4 s |
+  | The same on **lain-000 v1** (the persona fine-tune) | **48%** | 4.7 s |
+
+  Runs vary by a few points: replies are sampled at temperature 0.8. The persona fine-tune was trained without tool calls and mostly talks about the tools instead of calling them, so **1c (tool examples in lain-000's training set) is needed before lain-000 can be the assistant**; until then stock Gemma is the better assistant model.
 
   The router is worth 6 points and about a third of the time. The 85% bar is met, so 1b and 1c (constrained decoding, fine-tune) can wait. LiteRT-LM 0.19 also has native tool calling (`ConversationConfig.tools`, `OpenApiTool`), but its tool list is fixed per conversation, which doesn't fit the per-message router.
 - Streaming, measured with a long chat reply: she starts speaking 4.4 s after the request; the whole reply takes 8.2 s.
+
+## 3c. Notifications and knowledge ✓ (2026-11-22)
+
+All on the phone, no server of ours:
+
+| Tool | Does | Leaves the phone |
+|---|---|---|
+| `notifications` | Reads the notifications on screen (`NotificationListenerService`, after the user allows Notification access in Settings → Lain as assistant); she summarizes them and says which matters | nothing |
+| `reply` | Answers a notification through its own reply button (WhatsApp, Signal, Messages…), after the user's yes | nothing (the app sends it) |
+| `weather` | Open-Meteo: now, today, tomorrow, for a named place or the phone's last rough location (`ACCESS_COARSE_LOCATION`, asked once) | the place or rough coordinates |
+| `wikipedia` | The best-matching article's summary; she answers in two or three sentences | the topic |
+
+The morning brief opens with the weather when location is allowed. `assistant/knowledge.ts` holds the two clients.
 
 ## 4. Later steps (not built)
 

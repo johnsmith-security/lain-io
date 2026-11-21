@@ -6,6 +6,7 @@ import { LainAi } from '../../../../modules/lain-ai/src';
 import type { LainDb, Settings } from '../../../db/native';
 import { catchUpSince, markCaughtUp, newSignals } from '../digest';
 import { calculate, convert, formatNumber } from './calc';
+import { forecast, geocode, wikipedia, type Place } from './knowledge';
 import { scheduleReminder } from './notices';
 import { hhmm, nowText, parseClock, parseWhen, spokenWhen, startOfDay } from './when';
 
@@ -369,12 +370,124 @@ const PHONE_TOOLS: Tool[] = [
   },
 ];
 
+// ---------------- knowledge and notifications ----------------
+
+/** Where "the weather" means: a named place, else the phone's last rough location. */
+async function weatherPlace(raw: unknown): Promise<Place> {
+  const named = text(raw, 80);
+  if (named && !/^(here|home|outside|my (place|area|city|location))$/i.test(named)) {
+    const place = await geocode(named);
+    if (!place) throw new Error(`I can't find a place called ${named}`);
+    return place;
+  }
+  if (!(await allowed(PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION))) throw new Error('location permission is off; ask which city');
+  const here = await needsNative('lastLocation')();
+  if (!here) throw new Error('the phone doesn\'t know where it is right now; ask which city');
+  return { name: 'here', lat: here.lat, lon: here.lon };
+}
+
+/** For the morning brief: today's weather here, or null when the location isn't allowed (never asks). */
+export async function briefWeather(): Promise<string | null> {
+  try {
+    if (Platform.OS !== 'android' || !(await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION))) return null;
+    const here = await LainAi?.lastLocation?.();
+    if (!here) return null;
+    const f = await forecast(here.lat, here.lon);
+    return `now ${f.now}; today ${f.today}`;
+  } catch {
+    return null;
+  }
+}
+
+const ago = (at: number, now: number) => {
+  const m = Math.round((now - at) / 60_000);
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
+};
+
+/** Notification access is off: open Android's screen for it, and tell the model. */
+async function needNotificationAccess(): Promise<Record<string, unknown> | null> {
+  if (needsNative('notificationAccess')()) return null;
+  await needsNative('openNotificationAccess')();
+  return { done: false, note: 'Android opened the Notification access screen: the user allows Lain IO there, then asks again' };
+}
+
+/** The notification to reply to: the newest one from that person (or app) that takes replies. */
+async function replyTarget(raw: unknown) {
+  const who = text(raw, 60).replace(/^@/, '').toLowerCase();
+  if (!who) throw new Error('Reply to whom?');
+  const all = await needsNative('listNotifications')(null, 30);
+  const match = all.find((n) => n.canReply && (n.title.toLowerCase().includes(who) || n.app.toLowerCase().includes(who)));
+  if (!match) throw new Error(`there's no notification from ${who} that I can reply to`);
+  return match;
+}
+
+const KNOWLEDGE_TOOLS: Tool[] = [
+  {
+    name: 'weather',
+    usage: '{"place"?: city (default: where the phone is), "day"?: "now" | "today" | "tomorrow"}: the weather and forecast',
+    async run(args) {
+      const place = await weatherPlace(args.place ?? args.city ?? args.location);
+      const f = await forecast(place.lat, place.lon);
+      const when = text(args.day ?? args.when, 12).toLowerCase();
+      return {
+        place: place.name,
+        ...(when === 'tomorrow' ? { tomorrow: f.tomorrow } : when === 'today' ? { today: f.today } : { now: f.now, today: f.today }),
+        units: '°C, km/h',
+      };
+    },
+  },
+  {
+    name: 'wikipedia',
+    usage: '{"topic": text}: look up a person, place, thing or event; answer in two or three sentences from the summary',
+    async run(args) {
+      const topic = text(args.topic ?? args.query ?? args.subject, 120);
+      if (!topic) throw new Error('Look up what?');
+      const article = await wikipedia(topic);
+      if (!article) return { found: false, topic };
+      return { title: article.title, summary: article.summary };
+    },
+  },
+  {
+    name: 'notifications',
+    usage: '{"app"?: name}: the notifications on the phone now; summarize them and say which one matters',
+    async run(args, env) {
+      unlocked(env);
+      const off = await needNotificationAccess();
+      if (off) return off;
+      const list = await needsNative('listNotifications')(text(args.app, 40) || null, 12);
+      if (!list.length) return { notifications: 'none' };
+      return {
+        count: list.length,
+        notifications: list.map((n) => `${n.app} · ${n.title}${n.text ? `: ${n.text}` : ''} (${ago(n.at, env.now)})${n.canReply ? ' [can reply]' : ''}`),
+      };
+    },
+  },
+  {
+    name: 'reply',
+    usage: '{"to": person or app, "text": text}: answer a notification (WhatsApp, Signal, Messages…) through its reply button (the app asks the user first)',
+    async confirm(args, env) {
+      unlocked(env);
+      if (!needsNative('notificationAccess')()) throw new Error('notification access is off; ask them to allow it in Settings → Lain as assistant');
+      const target = await replyTarget(args.to ?? args.who ?? args.name);
+      const body = text(args.text ?? args.message, 1000);
+      if (!body) throw new Error('What should the reply say?');
+      return `Reply to ${target.title} on ${target.app}? ${quote(body)}`;
+    },
+    async run(args, env) {
+      unlocked(env);
+      const target = await replyTarget(args.to ?? args.who ?? args.name);
+      await needsNative('replyToNotification')(target.key, text(args.text ?? args.message, 1000));
+      return { replied: target.title, app: target.app };
+    },
+  },
+];
+
 const STOP = new Set(['the', 'a', 'an', 'my', 'i', 'is', 'am', 'are', 'that', 'to', 'of', 'and', 'me', 'about', 'in', 'on']);
 function words(s: string): Set<string> {
   return new Set(s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1 && !STOP.has(w)));
 }
 
-const ALL_TOOLS = [...TOOL_LIST, ...PHONE_TOOLS];
+const ALL_TOOLS = [...TOOL_LIST, ...PHONE_TOOLS, ...KNOWLEDGE_TOOLS];
 export const TOOLS = new Map(ALL_TOOLS.map((t) => [t.name, t]));
 export const TOOL_NAMES = new Set(TOOLS.keys());
 

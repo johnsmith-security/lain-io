@@ -94,6 +94,13 @@ type LainAiNative = {
   mediaControl?(action: string): Promise<boolean>;
   playMusic?(query: string): Promise<boolean>;
   clockAction?(action: string): Promise<boolean>;
+  /** The phone's last rough location (needs ACCESS_COARSE_LOCATION), or null. */
+  lastLocation?(): Promise<{ lat: number; lon: number; age: number } | null>;
+  // ---- Notifications (notify/LainNotifications.kt) ----
+  notificationAccess?(): boolean;
+  openNotificationAccess?(): Promise<boolean>;
+  listNotifications?(app: string | null, limit: number): Promise<Array<{ key: string; app: string; title: string; text: string; at: number; canReply: boolean; conversation: boolean }>>;
+  replyToNotification?(key: string, text: string): Promise<boolean>;
   /** The native avatar view is in this build. */
   hasAvatarView?(): boolean;
   addListener(event: string, listener: (event: any) => void): EventSubscription;

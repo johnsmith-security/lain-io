@@ -52,6 +52,7 @@ export function AssistantChoice({ settings, save }: { settings: Settings | null;
   const [surfaces, refreshSurfaces] = useSurfaceStatus();
   const [keepWarm, setKeepWarm] = useState(() => { try { return LainAi?.getKeepWarm?.() ?? 0; } catch { return 0; } });
   const [widgetHint, setWidgetHint] = useState(false);
+  const notifyOn = (() => { try { return Boolean(LainAi?.notificationAccess?.()); } catch { return false; } })();
   const brief = settings?.morningBrief ?? '';
 
   const nextBrief = async () => {
@@ -108,6 +109,12 @@ export function AssistantChoice({ settings, save }: { settings: Settings | null;
             {widgetHint || (!surfaces.widgets && !surfaces.canPinWidget) ? (
               <Text style={styles.inline}>Long-press your home screen → Widgets → Lain IO.</Text>
             ) : null}
+            <SettingLink
+              label="Notifications"
+              value={notifyOn ? 'LAIN CAN READ THEM' : 'ALLOW'}
+              onPress={() => { LainAi?.openNotificationAccess?.().catch(showError('Notifications', 'Could not open Android settings.')); }}
+            />
+            {!notifyOn ? <Text style={styles.inline}>Lets her read your notifications aloud, say which matter, and reply in WhatsApp, Signal or Messages after you say yes. Nothing leaves the phone.</Text> : null}
             <SettingLink
               label="3D in the app"
               value={settings?.lainRenderer === 'three' ? 'THREE.JS' : 'NATIVE'}

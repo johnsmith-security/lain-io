@@ -4,7 +4,7 @@
 // All of it is built and used on the device.
 import type { LainDb } from '../../../db/native';
 import { catchUpSince, newSignals } from '../digest';
-import { TOOLS_PROMPT, dayPlan, type ToolEnv } from './tools';
+import { TOOLS_PROMPT, briefWeather, dayPlan, type ToolEnv } from './tools';
 
 const MAX_FACTS = 25;
 const RECENT_MESSAGES = 6;
@@ -43,17 +43,18 @@ export const wantsBrief = (text: string) => BRIEF.test(text);
 
 /** The morning brief: today's calendar and reminders, then the Wired since you last looked. */
 export async function buildBrief(env: ToolEnv): Promise<string> {
-  const plan = await dayPlan(env, 0);
+  const [plan, weather] = await Promise.all([dayPlan(env, 0), briefWeather()]);
   const since = catchUpSince(env.db);
   const wired = await newSignals(env.db, since);
   const calendar = plan.calendar === 'off' ? '(calendar permission is off)' : plan.calendar === 'unavailable' ? '(no calendar)' : plan.events.length ? plan.events.map((e) => `- ${e}`).join('\n') : 'nothing';
   return [
     `[Morning brief · ${plan.day}]`,
+    ...(weather ? [`Weather here: ${weather}`] : []),
     `Calendar today:\n${calendar}`,
     `Reminders today:\n${plan.reminders.length ? plan.reminders.map((r) => `- ${r}`).join('\n') : 'none'}`,
     `The Wired, ${wired.count} new signal${wired.count === 1 ? '' : 's'}:\n${wired.lines || 'quiet'}`,
     '',
-    'Give me my morning brief in your own voice: today\'s plans first, in time order, then the Wired in a sentence or two. '
+    'Give me my morning brief in your own voice: the weather in a few words (if given), today\'s plans in time order, then the Wired in a sentence or two. '
       + 'Only use what is above; don\'t invent anything, and don\'t use a tool. Under 120 words.',
   ].join('\n');
 }

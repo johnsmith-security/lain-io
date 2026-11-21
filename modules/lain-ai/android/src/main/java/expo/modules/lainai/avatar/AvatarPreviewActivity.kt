@@ -38,7 +38,7 @@ class AvatarPreviewActivity : Activity() {
     if (eval != null) {
       expo.modules.lainai.core.LainCore.init(this)
       kotlinx.coroutines.MainScope().launch {
-        runCatching { expo.modules.lainai.core.LainCore.runEval(eval) }.onFailure { android.util.Log.w("LainPreview", "eval failed", it) }
+        runCatching { expo.modules.lainai.core.LainCore.runEval(eval, intent.getStringExtra("model")) }.onFailure { android.util.Log.w("LainPreview", "eval failed", it) }
       }
       handler.post(cycle)
     } else if (ask != null) {

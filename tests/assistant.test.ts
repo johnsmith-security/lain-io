@@ -61,6 +61,7 @@ check('unclosed CALL', parseToolCall('CALL {"tool": "add_event", "args": {"title
 check('invented RESULT ignored', parseToolCall('CALL {"tool": "flashlight", "args": {"on": false}} RESULT: done', k2)?.args.on === false);
 check('echo is not a call', parseToolCall('torch off RESULT: The flashlight is off.', k2) === null);
 check('prose is not a call', parseToolCall('I set it for you.', known) === null);
+check('strip context echo', stripToolSyntax('[Context, not to be read out. Now: Saturday, 19:42.] Hello.') === 'Hello.');
 check('strip', stripToolSyntax('Done. CALL {"tool":"x"}') === 'Done.');
 check('approval', readApproval('yes please') === true && readApproval('no') === false && readApproval('what?') === null);
 

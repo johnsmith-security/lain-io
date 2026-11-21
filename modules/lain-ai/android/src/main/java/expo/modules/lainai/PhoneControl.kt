@@ -180,6 +180,16 @@ object PhoneControl {
       .putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*"))
   }
 
+  // ---------- where the phone is (for the weather) ----------
+
+  /** The last rough location the phone knows, or null (needs ACCESS_COARSE_LOCATION). No GPS fix is started. */
+  fun lastLocation(context: Context): Map<String, Double>? {
+    if (context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) throw IllegalStateException("location permission is off")
+    val lm = context.getSystemService(android.location.LocationManager::class.java)
+    val best = lm.getProviders(true).mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time } ?: return null
+    return mapOf("lat" to best.latitude, "lon" to best.longitude, "age" to (System.currentTimeMillis() - best.time).toDouble())
+  }
+
   // ---------- the clock app ----------
 
   /** cancel_timer, dismiss_alarm, snooze, show_alarms, show_timers. */

@@ -27,6 +27,10 @@ export const TRIGGERS: Record<string, RegExp> = {
   navigate: /\bnavigate\b|\bdirections?\b|\btake me (to|home)\b|\bhow do i get (to|home)\b|\broute to\b|\b(drive|walk|cycle|bike) (to|home)\b|\bway (to|home)\b/,
   music: /\bplay\b|\bpause\b|\bresume\b|\bskip\b|\b(next|previous|last) (song|track)\b|\bmusic\b|\bsong\b|\bspotify\b/,
   clock: /\b(cancel|stop|dismiss|delete|turn off) (the |my |that )?(timer|alarm)s?\b|\bsnooze\b|\b(show|list|what are|see) (me )?(my )?(alarms|timers)\b/,
+  weather: /\bweather\b|\bforecast\b|\brain(s|ing|y)?\b|\bumbrella\b|\bsnow(s|ing)?\b|\bsunny\b|\bwindy\b|\btemperature (outside|today|tomorrow)\b|\bhow (hot|cold|warm) is it\b|\bwhat should i wear\b/,
+  wikipedia: /\bwho (is|was|were)\b|\bwhat (is|was|were|are) (a |an |the )?(?!\d|on\b|my\b|the time\b|your\b|it\b|that\b|this\b|\d)\w|\btell me about (?!(you|yourself|the wired|me)\b)|\bwikipedia\b|\bwhen (was|did)\b|\bwhere is\b|\bhistory of\b|\bmeaning of\b|\blook up\b|\bexplain\b/,
+  notifications: /\bnotifications?\b|\bany (new )?messages\b|\bwho (texted|messaged|wrote|called)\b|\bread (me )?my messages\b|\bunread\b|\bwhat did i get\b/,
+  reply: /\breply\b|\brespond\b|\bwrite back\b|\banswer (him|her|them|sam|\w+'s)\b/,
   calculate: /\d\s*[-+*/x×÷^%]\s*\d|\b(plus|minus|times|divided by|multiplied|percent|squared|cubed|square root|calculate|compute)\b|\bhow much is \d|\bwhat'?s \d|\bwhat is \d/,
   convert: /\bconvert\b|\bhow many \w+ (are )?in\b|\b(in|to|into) (km|kilometers?|kilometres?|miles?|kg|kilos?|pounds?|lbs?|celsius|fahrenheit|kelvin|feet|foot|meters?|metres?|cm|inches|liters?|litres?|gallons?|cups?|ounces?|oz|grams?|mph|km\/h|minutes|hours|seconds|gb|mb)\b/,
 };

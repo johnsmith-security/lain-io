@@ -14,6 +14,7 @@ import expo.modules.lainai.core.Owner
 import expo.modules.lainai.core.PREF_AUTO_LOAD
 import expo.modules.lainai.core.PREF_VOICE_EFFECT
 import expo.modules.lainai.surfaces.LainSurfaces
+import expo.modules.lainai.notify.LainNotifications
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -207,6 +208,14 @@ class LainAiModule : Module() {
     AsyncFunction("navigate") { destination: String, mode: String? -> PhoneControl.navigate(context(), appContext.currentActivity, destination, mode); true }.runOnQueue(Queues.MAIN)
     AsyncFunction("mediaControl") { action: String -> PhoneControl.media(context(), action); true }
     AsyncFunction("playMusic") { query: String -> PhoneControl.playSearch(context(), appContext.currentActivity, query); true }.runOnQueue(Queues.MAIN)
+    AsyncFunction("lastLocation") Coroutine { -> withContext(Dispatchers.IO) { PhoneControl.lastLocation(context()) } }
+
+    // ---------- notifications (notify/LainNotifications.kt) ----------
+    Function("notificationAccess") { LainNotifications.allowed(context()) }
+    AsyncFunction("openNotificationAccess") { LainNotifications.openSettings(context()); true }.runOnQueue(Queues.MAIN)
+    AsyncFunction("listNotifications") Coroutine { app: String?, limit: Int -> withContext(Dispatchers.IO) { LainNotifications.list(context(), app, limit) } }
+    AsyncFunction("replyToNotification") { key: String, text: String -> LainNotifications.reply(context(), key, text); true }.runOnQueue(Queues.MAIN)
+
     AsyncFunction("clockAction") { action: String -> PhoneControl.clock(context(), appContext.currentActivity, action); true }.runOnQueue(Queues.MAIN)
 
     // ---------- Lain outside the app (docs/PLAN-3d-widget.md) ----------
@@ -233,6 +242,8 @@ class LainAiModule : Module() {
       if (next != AvatarLook.load(context())) { AvatarLook.save(context(), next); LainSurfaces.lookChanged(context()) }
       true
     }
+
+    AsyncFunction("endEval") Coroutine { -> LainCore.endEval(); true }
 
     Function("getKeepWarm") { LainCore.keepWarmMinutes }
     Function("setKeepWarm") { minutes: Int -> LainCore.keepWarmMinutes = minutes; true }

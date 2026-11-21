@@ -109,6 +109,8 @@ export function parseToolCall(reply: string, known: Set<string>): ToolCall | nul
 /** Removes any tool syntax left in a reply before it is shown and spoken. */
 export function stripToolSyntax(reply: string): string {
   return reply
+    // A repeated [Context …] block (the time and tools she was given) is never shown or spoken.
+    .replace(/^\s*\[\s*context\b[^\]]*\]?\s*/i, '')
     .replace(/```[\s\S]*?```/g, '')
     .replace(/\bCALL\b\s*:?\s*\{[\s\S]*\}/gi, '')
     .replace(/^\s*RESULT\b.*$/gim, '')

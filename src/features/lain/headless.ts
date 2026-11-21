@@ -60,8 +60,8 @@ export function startHeadlessBrain() {
     await handle(id, text, Boolean(locked));
   });
   // Developer measurement of tool choice (eval.ts), started over adb.
-  AppRegistry.registerHeadlessTask('LainEval', () => async ({ mode }: { mode: string }) => {
-    try { await runEval(await database(), mode === 'all' ? 'all' : 'routed'); } catch (e) { console.warn('[Lain eval] failed', e); }
+  AppRegistry.registerHeadlessTask('LainEval', () => async ({ mode, model }: { mode: string; model?: string }) => {
+    try { await runEval(await database(), mode === 'all' ? 'all' : 'routed', model); } catch (e) { console.warn('[Lain eval] failed', e); }
   });
   LainAi.coreAttach();
 }
