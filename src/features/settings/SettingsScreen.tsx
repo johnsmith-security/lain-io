@@ -17,6 +17,7 @@ import { ScreenTitle } from '../../ui/ScreenTitle';
 import { ThemeChoice } from './ThemePreferences';
 import { LookChoice, ModelChoice, VoiceChoice, type ModelId } from './LainPreferences';
 import { SettingGroup, SettingLink, SettingRow, rows } from './SettingRows';
+import { AssistantChoice } from './AssistantPreferences';
 
 export function SettingsScreen() {
   const session = useSession();
@@ -28,6 +29,7 @@ export function SettingsScreen() {
   const [deleting, setDeleting] = useState(false);
   const [deletePassword, setDeletePassword] = useState('');
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [aboutTaps, setAboutTaps] = useState(0);
   if (!session) return null;
 
   // In-app account deletion (App Store 5.1.1(v), Google Play account deletion policy).
@@ -51,6 +53,16 @@ export function SettingsScreen() {
       { text: 'Cancel', style: 'cancel' },
       { text: 'I’m 18 or older', onPress: () => save({ showSensitiveMedia: true }) },
     ]);
+  };
+  // Developer option: tap "About Lain IO" 7 times to list Lain models published for testing.
+  const tapAbout = () => {
+    if (aboutTaps < 6) { setAboutTaps(aboutTaps + 1); return; }
+    setAboutTaps(0);
+    const on = !settings?.testBuilds;
+    save({ testBuilds: on });
+    Alert.alert(on ? 'Test builds on' : 'Test builds off', on
+      ? 'Unreleased Lain models are now listed under Lain’s mind. They have not passed every safety check yet, so use them for testing only.'
+      : 'Only released models are listed.');
   };
   const choosePhoto = () => { pickAvatar(getDb()).catch(showError('Profile picture not updated', 'Please try another photo.')); };
   const signOut = () => Alert.alert('Sign out', 'You can sign back in with your username and password on any device.', [
@@ -77,16 +89,17 @@ export function SettingsScreen() {
         <Text style={rows.chevron}>›</Text>
       </Pressable>
 
-      <ModelChoice value={(settings?.selectedModel ?? 'lain-e2b') as ModelId} onChange={(selectedModel) => save({ selectedModel })} />
+      <ModelChoice value={(settings?.selectedModel ?? 'lain-000') as ModelId} testBuilds={settings?.testBuilds ?? false} onChange={(selectedModel) => save({ selectedModel })} />
       <ThemeChoice value={appTheme} onChange={(appTheme) => { chooseTheme(appTheme).catch(showError('Theme', 'Could not save.')); }} />
       <LookChoice value={settings?.lainStyle ?? 'vaporwave'} onChange={(lainStyle) => save({ lainStyle })} />
       <VoiceChoice value={settings?.lainVoice ?? 'wired'} onChange={(lainVoice) => save({ lainVoice })} />
+      <AssistantChoice settings={settings ?? null} save={save} />
 
       <Eyebrow>PRIVACY & PRESENCE</Eyebrow>
       <SettingGroup>
-        <SettingRow label="Private presence" detail="Only connections can see when you’re online" value={settings?.privatePresence ?? true} onChange={(privatePresence) => save({ privatePresence })} />
+        <SettingRow label="Private presence" detail="Only people you follow can see when you’re online (encrypted)" value={settings?.privatePresence ?? true} onChange={(privatePresence) => save({ privatePresence })} />
         <SettingRow label="Quiet mode" detail="Pause notifications and mentions" value={settings?.quietMode ?? false} onChange={(quietMode) => save({ quietMode })} />
-        <SettingRow label="Show activity status" detail="Let others see when you’re active" value={settings?.showActivity ?? true} onChange={(showActivity) => save({ showActivity })} />
+        <SettingRow label="Show activity status" detail="Show a green light when you’re in the Wired. Off: nobody sees when you’re online" value={settings?.showActivity ?? true} onChange={(showActivity) => save({ showActivity })} />
         <SettingRow label="Read receipts" detail="Let people you message see when you’ve read their messages. Delivery ticks are always on" value={settings?.readReceipts ?? false} onChange={(readReceipts) => save({ readReceipts })} />
         <SettingRow label="Show sensitive media" detail="Photos and videos flagged as adult content stay blurred until you tap them" value={showSensitive} onChange={setShowSensitive} />
       </SettingGroup>
@@ -96,7 +109,7 @@ export function SettingsScreen() {
         <SettingLink label="Username" value={`@${session.username}`} />
         <SettingLink label="Sync & storage" value={`GunDB · ${relay}`} />
         <SettingLink label="Blocked connections" value={String(Object.keys(safety?.blocked ?? {}).length)} />
-        <SettingLink label="About Lain IO" value="Version 1.0.0" />
+        <SettingLink label="About Lain IO" value={settings?.testBuilds ? 'Version 1.0.0 · test builds' : 'Version 1.0.0'} onPress={tapAbout} />
       </SettingGroup>
 
       <Eyebrow>SAFETY & LEGAL</Eyebrow>

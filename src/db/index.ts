@@ -18,6 +18,7 @@ import { Messenger } from './messages/messenger';
 import { Moderation } from './moderation';
 import type { Platform } from './platform';
 import { Profiles, shortFingerprint } from './profiles';
+import { Presence } from './presence';
 import { Registry } from './registry';
 import { SafetyStore, SettingsStore } from './settings';
 import { Social } from './social';
@@ -30,6 +31,7 @@ export type { LainDbConfig } from './config';
 export type { Platform } from './platform';
 export { MAX_POST_LENGTH, makeRef, parseRef } from './social';
 export { newId } from './encoding';
+export { ONLINE_MS, isOnline } from './presence';
 export { MEDIA_LIMITS, MediaError, findLink, isImage, isVideo } from './media';
 export { MessageTooLargeError, previewOf } from './messages/messenger';
 
@@ -45,6 +47,7 @@ export class LainDb {
   readonly messages: Messenger;
   readonly lain: LainData;
   readonly registry: Registry;
+  readonly presence: Presence;
   private auth: Auth;
   private sessionListeners = new Set<(session: Session | null) => void>();
   private extraPeers = new Set<string>();
@@ -76,6 +79,7 @@ export class LainDb {
     this.messages = new Messenger(this.ctx, this.safety, this.moderation, this.settings, this.media);
     this.lain = new LainData(this.ctx);
     this.registry = new Registry(this.ctx);
+    this.presence = new Presence(this.ctx, this.settings);
     this.settings.subscribe((s) => this.addPeers(s.relays));
     this.keepAlive = keepPeersAlive(this.ctx.gun, () => [...config.peers, ...this.extraPeers], (url) => {
       const souls = reaskLive(this.ctx.gun);
@@ -89,7 +93,7 @@ export class LainDb {
    * network changes). Dead or half-open sockets are replaced, and anything written
    * while we were away is fetched.
    */
-  wake() { this.keepAlive.wake(); this.ctx.emit('wake'); }
+  wake() { this.keepAlive.wake(); this.ctx.emit('wake'); if (this.ctx.session) void this.presence.beat().catch(() => {}); }
 
   /** Stop background timers (tests, tools). */
   close() {
@@ -171,6 +175,7 @@ export class LainDb {
     await this.settings.wipe();
     await this.safety.wipe();
     await this.profiles.wipeMine();
+    await this.presence.wipeMine();
     await this.messages.wipeMine();
     await this.auth.wipeAuthRecords();
     await this.usernames.release(username, pair);
@@ -188,6 +193,7 @@ export class LainDb {
     this.settings.start();
     this.safety.start();
     this.lain.start();
+    this.presence.start();
     if (isNew) await this.profiles.createMine(username);
     else if (!(await this.profiles.get(pair.pub))) await this.profiles.createMine(username);
     try {
@@ -200,6 +206,7 @@ export class LainDb {
   }
 
   private stopSession() {
+    this.presence.stop();
     this.messages.stop();
     this.lain.stop();
     this.settings.stop();

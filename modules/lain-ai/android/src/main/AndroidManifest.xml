@@ -1,0 +1,43 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Lain as an assistant (docs/PLAN-assistant.md) -->
+  <!-- Timers and alarms in the phone's clock app (a normal permission, granted at install). -->
+  <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+  <!-- "What's on today" and the morning brief; asked for the first time they're used. -->
+  <uses-permission android:name="android.permission.READ_CALENDAR" />
+  <!-- Reminders and the morning brief notification. -->
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <!-- Optional: on time to the minute when the user allows "Alarms & reminders"; otherwise inexact. -->
+  <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+
+  <application>
+    <uses-native-library android:name="libvndksupport.so" android:required="false" />
+    <uses-native-library android:name="libOpenCL.so" android:required="false" />
+
+    <!-- Started by Android when Lain is the default digital assistant (long-press power or home). -->
+    <activity
+      android:name="expo.modules.lainai.LainAssistActivity"
+      android:exported="true"
+      android:excludeFromRecents="true"
+      android:noHistory="true"
+      android:taskAffinity=""
+      android:theme="@android:style/Theme.Translucent.NoTitleBar">
+      <intent-filter>
+        <action android:name="android.intent.action.ASSIST" />
+        <category android:name="android.intent.category.DEFAULT" />
+      </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.VOICE_COMMAND" />
+        <category android:name="android.intent.category.DEFAULT" />
+      </intent-filter>
+    </activity>
+
+    <receiver android:name="expo.modules.lainai.LainNoticeReceiver" android:exported="false" />
+    <receiver android:name="expo.modules.lainai.LainBootReceiver" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+      </intent-filter>
+    </receiver>
+  </application>
+</manifest>

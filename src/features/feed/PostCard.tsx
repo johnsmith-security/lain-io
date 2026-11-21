@@ -10,13 +10,14 @@ import { C } from '../../theme/colors';
 import { common } from '../../theme/common';
 import { AvatarFace } from '../../ui/AvatarFace';
 import { ReportPanel } from '../../ui/ReportPanel';
+import { DecayFrame, DecayText, LifeMeter, decayOf, usePostLife } from './Decay';
 import { LinkCard } from './LinkCard';
 import { MediaGrid } from './MediaGrid';
 
-function PostContent({ post, showSensitive }: { post: Post; showSensitive: boolean }) {
+function PostContent({ post, showSensitive, decay = 0 }: { post: Post; showSensitive: boolean; decay?: number }) {
   return (
     <>
-      {post.body ? <Text style={common.body}>{post.body}</Text> : null}
+      {post.body ? <DecayText text={post.body} decay={decay} style={common.body} /> : null}
       {post.media ? <MediaGrid media={post.media} showSensitive={showSensitive} /> : null}
       {post.link ? <LinkCard link={post.link} /> : null}
     </>
@@ -49,6 +50,9 @@ export function PostCard({ post, showSensitive, me }: { post: Post; showSensitiv
   const like = () => { likes.toggle().catch(showError('Like failed')); };
   const relay = () => { if (!ownTarget) reposts.toggle().catch(showError('Relay failed')); };
   const mine = post.author === me;
+  // Retention: a bare repost lives and dies with the original, so it shows the original's life.
+  const life = usePostLife(target === post.ref ? post : { ...post, ref: target });
+  const decay = decayOf(life);
   const [reporting, setReporting] = useState(false);
   const [sending, setSending] = useState(false);
   // ··· menu: report / block for other people's posts, delete for your own (Play & App Store UGC rules).
@@ -78,7 +82,7 @@ export function PostCard({ post, showSensitive, me }: { post: Post; showSensitiv
   };
 
   return (
-    <View style={common.card}>
+    <DecayFrame life={life} style={[common.card, styles.card]}>
       <View style={styles.head}>
         <View style={[styles.avatar, { borderColor: accent }]}><AvatarFace avatar={author?.avatar} name={name} textStyle={[styles.avatarText, { color: accent }]} /></View>
         <View style={{ flex: 1 }}>
@@ -88,7 +92,7 @@ export function PostCard({ post, showSensitive, me }: { post: Post; showSensitiv
         <Pressable onPress={menu} hitSlop={12} accessibilityRole="button" accessibilityLabel="Post options"><Text style={styles.more}>···</Text></Pressable>
       </View>
       {post.repostOf ? <Text style={styles.repostLabel}>↗  RELAYED</Text> : null}
-      <PostContent post={post} showSensitive={showSensitive} />
+      <PostContent post={post} showSensitive={showSensitive} decay={decay} />
       {post.repostOf ? <RepostedPost postRef={post.repostOf} showSensitive={showSensitive} /> : null}
       {reporting ? <ReportPanel title="Why are you reporting this post?" busy={sending} onPick={report} onCancel={() => setReporting(false)} /> : null}
       <View style={styles.actions}>
@@ -97,11 +101,13 @@ export function PostCard({ post, showSensitive, me }: { post: Post; showSensitiv
         <Pressable onPress={relay} disabled={ownTarget} hitSlop={10} accessibilityLabel="Relay (repost)"><Text style={[styles.action, reposts.repostedByMe && { color: C.cyan }, ownTarget && { opacity: 0.45 }]}>↗  Relay{reposts.count ? `  ${reposts.count}` : ''}</Text></Pressable>
         <Text style={styles.action}>⌁</Text>
       </View>
-    </View>
+      <LifeMeter life={life} score={likes.count + 2 * reposts.count} />
+    </DecayFrame>
   );
 }
 
 const styles = themedStyles(() => StyleSheet.create({
+  card: { overflow: 'hidden' },
   head: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   avatar: { width: 37, height: 37, borderRadius: 13, borderWidth: 1, backgroundColor: C.panelRaised, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   avatarText: { fontSize: 15, fontWeight: '800' },

@@ -21,14 +21,17 @@ src/
 
   features/                      one folder per screen; each owns its components and styles
     auth/       AuthScreen, SignalCard
-    feed/       FeedScreen, Composer, PostCard, MediaGrid, LinkCard
-    lain/       LainScreen, LainProvider (model + chat state), LainLog, AvatarScene (Three.js)
+    feed/       FeedScreen (recent | archive), Composer, PostCard, Decay (posts fade over their month), MediaGrid, LinkCard
+    lain/       LainScreen, LainProvider (model + chat state), LainLog, AvatarScene (Three.js; jaw + lip shapes),
+                idle (body language), mouth (voice-timed jaw/lip track), digest ("what did I miss?")
+      assistant/  Lain as an assistant (PLAN-assistant.md): agent (tool loop), tools, protocol (CALL parser),
+                context (system prompt, morning brief), notices (reminders + brief notifications), when (times)
     friends/    FriendsScreen, ConversationRow, FriendRow
     messages/   ChatScreen, ChatComposer, MessageBubble, DmMediaTile, useChatActions (menus)
-    settings/   SettingsScreen, SettingRows, LainPreferences
+    settings/   SettingsScreen, SettingRows, LainPreferences, AssistantPreferences (assistant, brief, memory)
 
-  ui/                            shared building blocks, no data access except AvatarFace
-    Brand, Button, Eyebrow, Header, TabBar, ScreenTitle, ScreenScroll, SendButton, AvatarFace
+  ui/                            shared building blocks, no data access except AvatarFace and OnlineDot
+    Brand, Button, Eyebrow, Header, TabBar, ScreenTitle, ScreenScroll, SendButton, AvatarFace, OnlineDot
     media/      InlineVideo, AttachmentChip, mediaStyles
 
   theme/        colors.ts (palette C, MONO font), common.ts (styles used by several features)
@@ -40,7 +43,7 @@ src/
     hooks.ts                     React hooks (useSession, useMessages, …)
     graph.ts                     Gun wrapper: reads, writes, subscriptions, connection health
     auth.ts usernames.ts profiles.ts settings.ts social.ts media.ts nativeMedia.ts
-    moderation.ts registry.ts lain.ts types.ts config.ts encoding.ts platform.ts …
+    moderation.ts registry.ts lain.ts presence.ts types.ts config.ts encoding.ts platform.ts …
     messages/                    Signal protocol messenger (messenger.ts, signalStore.ts)
 ```
 

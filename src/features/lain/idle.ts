@@ -1,6 +1,9 @@
 // Procedural body language for Lain's model (it ships with no animation clips): breathing, a slow
 // weight shift, relaxed arms, eyes that glance around with the head following, and blinking.
 // Her state changes it: she looks at you while listening or speaking, and up and aside while thinking.
+// On top of that, short restrained reactions play when the conversation moves on (see REACTIONS):
+// noticing you start to talk, small "mm-hm" nods while listening, a "got it" nod before thinking,
+// a breath before answering, a closing nod and settle after a reply, a tiny head shake on an error.
 //
 // Every rotation is given in the model's own axes, measured on lain.glb (she faces +Z):
 //   X pitch: + tips forward / looks down        Y yaw: + turns to her left
@@ -8,7 +11,7 @@
 // The MMD rig's bone axes are rotated, so each bone converts these into its parent's frame.
 import * as THREE from 'three';
 
-export type IdleState = 'idle' | 'listening' | 'thinking' | 'speaking';
+export type IdleState = 'idle' | 'listening' | 'thinking' | 'speaking' | 'error';
 
 type Bone = { set: (x: number, y: number, z: number) => void };
 
@@ -36,6 +39,25 @@ const rand = (lo: number, hi: number) => lo + Math.random() * (hi - lo);
 /** Frame-rate independent approach toward a target at `rate` per second. */
 const ease = (current: number, target: number, rate: number, dt: number) => current + (target - current) * (1 - Math.exp(-rate * dt));
 
+/** A one-shot reaction: offsets added on top of the idle pose, shaped by a 0→1→0 envelope. */
+type Pose = { headPitch?: number; headYaw?: number; headRoll?: number; lean?: number; lid?: number; breath?: number };
+type Reaction = { pose: Pose; duration: number; shape?: (p: number) => number };
+type Playing = Reaction & { start: number };
+
+const swell = (p: number) => Math.sin(Math.PI * p) ** 2;                 // smooth rise and fall
+const shake = (p: number) => Math.sin(p * Math.PI * 4) * Math.sin(Math.PI * p);  // two small side-to-side swings
+
+// Angles are radians in model space (see top): headPitch + looks down, lean + tips toward the viewer,
+// lid + lowers the upper eyelids (− opens them a touch wider).
+const REACTIONS = {
+  notice: { pose: { headPitch: -0.03, lean: 0.025, lid: -0.07 }, duration: 0.9 },          // you start talking
+  mmhm: { pose: { headPitch: 0.045 }, duration: 0.55 },                                   // small listening nod
+  gotIt: { pose: { headPitch: 0.07, lid: 0.12 }, duration: 0.6 },                         // before she thinks
+  breathIn: { pose: { breath: 1, headPitch: -0.02, lid: -0.04 }, duration: 0.7 },          // about to answer
+  closing: { pose: { headPitch: 0.06, lid: 0.25, breath: -0.8, lean: -0.01 }, duration: 1.3 }, // reply finished
+  unsure: { pose: { headYaw: 0.035, headPitch: 0.04 }, duration: 0.9, shape: shake },      // something failed
+} satisfies Record<string, Reaction>;
+
 const BLINK_CLOSED = 0.55;        // eyelid angle that meets the lower lid
 const ARM_REST = 0.2;             // lowers the arms from the export pose (20° out) to hang by her sides
 const WRIST_REST = 0.3;           // turns the hands in to follow the forearm
@@ -62,6 +84,47 @@ export function createIdle(model: THREE.Object3D) {
   const blink = { startAt: rand(1, 3), double: false };
   const thinkSide = Math.random() < 0.5 ? -1 : 1;
   let last = -1;
+  let previous: IdleState = 'idle';
+  const playing: Playing[] = [];
+  let nextNod = 0;
+  const react = (t: number, r: Reaction, delay = 0) => playing.push({ ...r, start: t + delay });
+  /** Look at the user now and hold it for `hold` seconds before the usual glances resume. */
+  const lookAtYou = (t: number, hold: number) => { gaze.yaw = rand(-0.02, 0.02); gaze.pitch = 0; gaze.nextAt = t + hold; };
+
+  function onStateChange(t: number, from: IdleState, to: IdleState) {
+    if (to === 'listening') {
+      react(t, REACTIONS.notice);
+      lookAtYou(t, 2.5);
+      nextNod = t + rand(2, 3.5);
+    } else if (to === 'thinking') {
+      react(t, REACTIONS.gotIt);
+      lookAtYou(t, 0.6);                       // a glance at you, then off to think (pickGaze)
+    } else if (to === 'speaking') {
+      react(t, REACTIONS.breathIn);
+      lookAtYou(t, 1.4);
+    } else if (to === 'error') {
+      react(t, REACTIONS.unsure);
+      gaze.yaw = rand(-0.06, 0.06); gaze.pitch = 0.08; gaze.nextAt = t + 1.5;
+    } else if (to === 'idle' && from === 'speaking') {
+      react(t, REACTIONS.closing, 0.15);
+      blink.startAt = t + 0.35; blink.double = false;   // the slow blink rides on the closing nod
+      lookAtYou(t, 1.8);
+    }
+  }
+
+  /** Sum of every reaction playing at `t`; finished ones are dropped. */
+  function reactionPose(t: number): Required<Pose> {
+    const sum = { headPitch: 0, headYaw: 0, headRoll: 0, lean: 0, lid: 0, breath: 0 };
+    for (let i = playing.length - 1; i >= 0; i -= 1) {
+      const r = playing[i];
+      const p = (t - r.start) / r.duration;
+      if (p >= 1) { playing.splice(i, 1); continue; }
+      if (p < 0) continue;
+      const k = (r.shape ?? swell)(p);
+      for (const key of Object.keys(r.pose) as (keyof Pose)[]) sum[key] += (r.pose[key] ?? 0) * k;
+    }
+    return sum;
+  }
 
   function pickGaze(t: number, state: IdleState) {
     if (state === 'listening' || state === 'speaking') {
@@ -99,16 +162,19 @@ export function createIdle(model: THREE.Object3D) {
     update(t: number, state: IdleState, mouth: number) {
       const dt = last < 0 ? 1 / 60 : Math.min(0.1, t - last);
       last = t;
+      if (state !== previous) { onStateChange(t, previous, state); previous = state; }
+      if (state === 'listening' && t >= nextNod) { react(t, REACTIONS.mmhm); nextNod = t + rand(2.5, 5); }
+      const rx = reactionPose(t);
 
       // Breathing (about 14 breaths a minute) and a slow weight shift.
       const breath = Math.sin((t * TAU) / 4.3);
       const inhale = (breath + 1) / 2;
       const sway = Math.sin((t * TAU) / 7.7) + 0.35 * Math.sin((t * TAU) / 3.3 + 1.1);
       const turn = Math.sin((t * TAU) / 12.5);
-      spine?.set(0.006 * breath, 0.018 * turn, 0.011 * sway);
-      chest?.set(-0.012 * breath, 0.008 * turn, 0.004 * sway);
-      shoulders[0]?.set(0, 0, 0.012 * inhale);
-      shoulders[1]?.set(0, 0, -0.012 * inhale);
+      spine?.set(0.006 * breath + rx.lean, 0.018 * turn, 0.011 * sway);
+      chest?.set(-0.012 * breath - 0.02 * rx.breath, 0.008 * turn, 0.004 * sway);
+      shoulders[0]?.set(0, 0, 0.012 * inhale + 0.02 * rx.breath);
+      shoulders[1]?.set(0, 0, -0.012 * inhale - 0.02 * rx.breath);
 
       // Gaze and head.
       if (t >= gaze.nextAt) pickGaze(t, state);
@@ -120,7 +186,7 @@ export function createIdle(model: THREE.Object3D) {
       const nod = state === 'speaking' ? mouth * 0.035 + Math.sin(t * 1.8) * 0.02 : 0;
       const level = -0.6 * 0.011 * sway;                 // keep her head near level as her body sways
       neck?.set(look.headPitch * 0.4, look.headYaw * 0.4, tilt.roll * 0.4 + level);
-      head?.set(look.headPitch * 0.6 + nod, look.headYaw * 0.6, tilt.roll * 0.6 + level);
+      head?.set(look.headPitch * 0.6 + nod + rx.headPitch, look.headYaw * 0.6 + rx.headYaw, tilt.roll * 0.6 + level + rx.headRoll);
       eyes?.set(
         THREE.MathUtils.clamp(look.eyePitch, -0.12, 0.12),
         THREE.MathUtils.clamp(look.eyeYaw, -0.25, 0.25),
@@ -131,11 +197,13 @@ export function createIdle(model: THREE.Object3D) {
       let closed = lidAt(t - blink.startAt);
       if (blink.double) closed = Math.max(closed, lidAt(t - blink.startAt - 0.24));
       if (t > blink.startAt + (blink.double ? 0.5 : 0.25)) {
-        blink.startAt = t + (state === 'thinking' ? rand(3.5, 7) : rand(2, 6));
+        blink.startAt = Math.max(blink.startAt, t + (state === 'thinking' ? rand(3.5, 7) : rand(2, 6)));
         blink.double = Math.random() < 0.15;
       }
       // Eyelids follow the eyes a little when she looks down.
-      const lid = BLINK_CLOSED * closed + Math.max(0, look.eyePitch + look.headPitch) * 0.6;
+      // Thinking narrows her eyes a little; reactions widen or soften them.
+      const squint = state === 'thinking' ? 0.1 : 0;
+      const lid = Math.min(BLINK_CLOSED, BLINK_CLOSED * closed + Math.max(0, look.eyePitch + look.headPitch) * 0.6 + squint + rx.lid);
       lids[0]?.set(lid, 0, 0);
       lids[1]?.set(lid, 0, 0);
 

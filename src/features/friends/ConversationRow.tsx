@@ -8,6 +8,7 @@ import { timeAgo } from '../../lib/time';
 import { C } from '../../theme/colors';
 import { common } from '../../theme/common';
 import { AvatarFace } from '../../ui/AvatarFace';
+import { OnlineDot } from '../../ui/OnlineDot';
 
 type Props = { conversation: Conversation; me: string; onOpen: () => void; onLongPress: () => void };
 
@@ -18,8 +19,11 @@ export function ConversationRow({ conversation, me, onOpen, onLongPress }: Props
   const unread = conversation.unread;
   return (
     <Pressable onPress={onOpen} onLongPress={onLongPress} style={common.personRow} accessibilityRole="button" accessibilityLabel={`Chat with ${name}${unread ? `, ${unread} unread` : ''}`}>
-      <View style={[common.personAvatar, { backgroundColor: profile?.accent ?? C.violet }]}>
-        {conversation.kind === 'group' ? <Text style={common.personLetter}>#</Text> : <AvatarFace avatar={profile?.avatar} name={name} textStyle={common.personLetter} />}
+      <View>
+        <View style={[common.personAvatar, { backgroundColor: profile?.accent ?? C.violet }]}>
+          {conversation.kind === 'group' ? <Text style={common.personLetter}>#</Text> : <AvatarFace avatar={profile?.avatar} name={name} textStyle={common.personLetter} />}
+        </View>
+        {conversation.kind === 'direct' ? <OnlineDot pub={peer} /> : null}
       </View>
       <View style={{ flex: 1 }}>
         <Text style={common.personName}>{name}</Text>

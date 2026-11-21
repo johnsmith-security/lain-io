@@ -10,11 +10,16 @@ web-build/
 *.p12
 *.mobileprovision
 *.orig.*
-ios/
-android/
+/ios/
+/android/
 relay/keys/
 relay/data/
 relay/ipfs/
 relay/node_modules/
 relay/.env.relay
 tools/.bot-state.json
+
+# Native build output inside local modules
+modules/*/android/build/
+modules/*/android/.gradle/
+.DS_Store

@@ -2,9 +2,9 @@
 // unsubscribes on unmount, so screens can bind directly to live data.
 
 import { useCallback, useEffect, useState } from 'react';
-import { type LainDb, getDb, initDb } from './native';
+import { type LainDb, getDb, initDb, isOnline } from './native';
 import type {
-  ChatMessage, Conversation, IdentityWarning, LainChatMessage, LainConsent, LainMemoryFact, Post, PostRef, Profile, Safety, Session, Settings, Unsubscribe,
+  ChatMessage, Conversation, IdentityWarning, LainChatMessage, LainConsent, LainMemoryFact, LainReminder, Post, PostRef, Profile, Safety, Session, Settings, Unsubscribe,
 } from './types';
 
 /** Starts the database once. Render a splash screen until `ready`. */
@@ -56,6 +56,12 @@ function useLiveList<T>(subscribe: ((set: (value: T[]) => void) => Unsubscribe) 
 export function useDiscoveryFeed(days = 2) {
   const db = dbOrNull();
   return useLiveList<Post>(db ? (set) => db.social.subscribeDiscovery(set, { days }) : null, [db, days]);
+}
+
+/** Posts kept forever by the archivist (the archive), newest first. */
+export function useArchiveFeed(enabled = true) {
+  const db = dbOrNull();
+  return useLiveList<Post>(db && enabled ? (set) => db.social.subscribeArchive(set) : null, [db, enabled]);
 }
 
 export function useFollowingFeed() {
@@ -174,4 +180,48 @@ export function useLainChat(chatId: string | null): LainChatMessage[] {
   const db = dbOrNull();
   const session = useSession();
   return useLive<LainChatMessage[]>([], db && session && chatId ? (set) => db.lain.subscribeChat(chatId, set) : null, [db, session?.pub, chatId]);
+}
+
+/** Lain's reminders, soonest first. */
+export function useLainReminders(): LainReminder[] {
+  const db = dbOrNull();
+  const session = useSession();
+  return useLive<LainReminder[]>([], db && session ? (set) => db.lain.subscribeReminders(set) : null, [db, session?.pub]);
+}
+
+/** Re-renders every `ms` so time-based state (online, fading posts) stays current. */
+export function useNow(ms = 30_000): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), ms);
+    return () => clearInterval(timer);
+  }, [ms]);
+  return now;
+}
+
+/** True while `pub` is in the Wired (a heartbeat in the last ONLINE_MS that you're allowed to read). */
+export function usePresence(pub: string | null): boolean {
+  const db = dbOrNull();
+  const session = useSession();
+  const at = useLive<number | null>(null, db && session && pub ? (set) => db.presence.subscribe(pub, set) : null, [db, session?.pub, pub]);
+  const now = useNow();
+  return isOnline(at, now);
+}
+
+/** How many of `pubs` are online now. */
+export function useOnlineCount(pubs: string[]): number {
+  const db = dbOrNull();
+  const session = useSession();
+  const [seen, setSeen] = useState<Record<string, number | null>>({});
+  const key = pubs.slice().sort().join(',');
+  useEffect(() => {
+    setSeen({});
+    if (!db || !session) return;
+    let alive = true;
+    const stops = pubs.map((pub) => db.presence.subscribe(pub, (at) => { if (alive) setSeen((s) => (s[pub] === at ? s : { ...s, [pub]: at })); }));
+    return () => { alive = false; for (const s of stops) s(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [db, session?.pub, key]);
+  const now = useNow();
+  return Object.values(seen).filter((at) => isOnline(at, now)).length;
 }

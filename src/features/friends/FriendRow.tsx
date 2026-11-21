@@ -7,6 +7,7 @@ import { getDb, shortFingerprint } from '../../db/native';
 import { C } from '../../theme/colors';
 import { common } from '../../theme/common';
 import { AvatarFace } from '../../ui/AvatarFace';
+import { OnlineDot } from '../../ui/OnlineDot';
 
 export function FriendRow({ pub, onMessage }: { pub: string; onMessage: (pub: string) => void }) {
   const profile = useProfile(pub);
@@ -17,7 +18,10 @@ export function FriendRow({ pub, onMessage }: { pub: string; onMessage: (pub: st
   ]);
   return (
     <Pressable onLongPress={unfollow} style={common.personRow}>
-      <View style={[common.personAvatar, { backgroundColor: profile?.accent ?? C.violet }]}><AvatarFace avatar={profile?.avatar} name={name} textStyle={common.personLetter} /></View>
+      <View>
+        <View style={[common.personAvatar, { backgroundColor: profile?.accent ?? C.violet }]}><AvatarFace avatar={profile?.avatar} name={name} textStyle={common.personLetter} /></View>
+        <OnlineDot pub={pub} />
+      </View>
       <View style={{ flex: 1 }}>
         <Text style={common.personName}>{name}</Text>
         <Text style={common.personDetail}>@{profile?.username ?? shortFingerprint(pub)}{profile?.bio ? `  ·  ${profile.bio}` : ''}</Text>

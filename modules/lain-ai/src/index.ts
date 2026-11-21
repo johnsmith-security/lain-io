@@ -1,10 +1,12 @@
 import { EventSubscription, requireOptionalNativeModule } from 'expo-modules-core';
 
 /** One spoken sentence's mouth track: `open` is comma-separated 0–100 values, one per `step` ms from `at` (epoch ms, when it is heard). */
-export type VoiceMouth = { at: number; step: number; open: string };
+/** `open` 0–100 and (newer native builds) `shape` −100 rounded … +100 spread, one per `step` ms. */
+export type VoiceMouth = { at: number; step: number; open: string; shape?: string };
 export type ModelDownloadProgress = { downloadedBytes: number; totalBytes: number };
 /** 'wired': phone-line tone, small room, faint static. 'clean': the voice alone. */
 export type VoiceEffect = 'wired' | 'clean';
+export type CalendarEvent = { title: string; start: number; end: number; allDay: boolean; location: string | null };
 export type NativeSpeechState = { state: 'idle' | 'listening' | 'processing' | 'speaking' };
 
 type LainAiNative = {
@@ -31,6 +33,22 @@ type LainAiNative = {
   startListening(): Promise<boolean>;
   stopListening(): Promise<boolean>;
   speak(text: string): Promise<boolean>;
+  // ---- Assistant (native build from 2026-11-21; optional so older builds don't crash) ----
+  /** New conversation on the loaded engine with a new system prompt. */
+  resetConversation?(systemPrompt: string): Promise<boolean>;
+  setTimer?(seconds: number, label: string | null): Promise<boolean>;
+  /** Next hour:minute, in the phone's clock app. */
+  setAlarm?(hour: number, minute: number, label: string | null): Promise<boolean>;
+  /** Opens the calendar app with the event filled in; the user saves it there. */
+  addCalendarEvent?(title: string, startMs: number, endMs: number, location: string | null): Promise<boolean>;
+  /** Needs READ_CALENDAR. */
+  calendarEvents?(fromMs: number, toMs: number): Promise<CalendarEvent[]>;
+  /** Replaces any notice with the same id. `url` (lainio://…) opens when it's tapped. */
+  scheduleNotice?(id: string, atMs: number, title: string, body: string, url: string, daily: boolean): boolean;
+  cancelNotice?(id: string): boolean;
+  listNotices?(): Array<{ id: string; at: number; title: string; daily: boolean }>;
+  getAssistantStatus?(): { isDefault: boolean; canNotify: boolean };
+  openAssistantSettings?(): Promise<boolean>;
   addListener(event: string, listener: (event: any) => void): EventSubscription;
 };
 

@@ -25,7 +25,9 @@ npx expo run:android
 
 Open the Lain tab, tap **Download Gemma 4 E2B**, wait for the download and model initialization, then send a message or tap the microphone. The download can resume after a network interruption. Keep roughly 3 GB of free storage available. Android first tries the LiteRT GPU backend and falls back to CPU if that backend cannot initialize. Actual speed and memory use depend on the phone. To use voice, allow microphone access and install an offline speech recognition service and offline text-to-speech voice in Android settings.
 
-The current `lain.glb` has a skeleton but no bundled animation clips or facial blend shapes. The app now drives subtle head, neck, and arm motion for idle, listening, thinking, and speaking states. Lip-sync will need mouth or jaw controls added to the model rig.
+The current `lain.glb` has a skeleton but no bundled animation clips or facial blend shapes. The app now drives subtle head, neck, and arm motion for idle, listening, thinking, and speaking states. Lip-sync uses the rig's jaw and lip bones: the neural voice sends, every 20 ms, how open her mouth is (loudness) and its shape (rounded "oo" to spread "ee", from the vowel's second formant). The system-voice fallback animates the mouth on a timer.
+
+Lain can also act as an assistant ([docs/PLAN-assistant.md](docs/PLAN-assistant.md)). She can set timers and alarms, set reminders (as notifications), add calendar events, read out your day, catch you up on the Wired, remember things, and post or send a DM after you say yes. To open her with a long-press of the power button, choose Lain IO under Android Settings → Default apps → Digital assistant app; Settings → Lain as assistant has a shortcut. The morning brief is a daily notification; tap it to hear the brief.
 
 To inspect model download diagnostics while the Android app is open, run `adb logcat -s LainAiDownload`. The log records the request host, HTTP status, response length/range, progress every 100 MB, final file size, and failure details. The React Native log also prints the rejected native error.
 

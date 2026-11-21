@@ -240,6 +240,30 @@ export class Social {
     return () => list.close();
   }
 
+  /**
+   * The archive: posts the archivist kept forever (top posts of their month), newest first.
+   * Follows the keep list, so a post appears here the hour it is kept.
+   */
+  subscribeArchive(cb: (posts: Post[]) => void, limit = 200): Unsubscribe {
+    const list = new PostList(this, cb, limit);
+    const watched = new Map<PostRef, Unsubscribe>();
+    const sync = () => {
+      const refs = new Set(this.moderation.keptRefs());
+      for (const ref of refs) {
+        if (watched.has(ref) || watched.size >= MAX_DISCOVERY_POSTS) continue;
+        const parsed = parseRef(ref);
+        if (!parsed) continue;
+        watched.set(ref, subscribeLeaf(userNode(this.ctx, parsed.pub).get('posts').get(parsed.id), (raw) => list.upsert(toPost(parsed.pub, parsed.id, raw), ref)));
+      }
+      for (const [ref, stop] of watched) if (!refs.has(ref)) { stop(); watched.delete(ref); list.upsert(null, ref); }
+    };
+    sync();
+    list.add(this.moderation.onChange(sync));
+    list.add(() => { for (const stop of watched.values()) stop(); watched.clear(); });
+    setTimeout(() => list.flush(), this.ctx.config.readTimeoutMs);
+    return () => list.close();
+  }
+
   subscribeReplies(parent: PostRef, cb: (posts: Post[]) => void): Unsubscribe {
     const list = new PostList(this, (posts) => cb([...posts].reverse())); // oldest first for threads
     const seen = new Set<PostRef>();

@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { LainDb, InvalidCredentialsError, UsernameTakenError, type Post } from '../src/db';
+import { LainDb, InvalidCredentialsError, UsernameTakenError, isOnline, type Post } from '../src/db';
 import { memoryKV, memorySecure, type Platform } from '../src/db/platform';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -20,6 +20,12 @@ const relayModule = require('../relay/server.js');
 
 let failures = 0;
 let passes = 0;
+
+/** A fresh read of one value as it sits in the graph (latest state). */
+const readRaw = (db: LainDb, soul: string, key: string) => new Promise<unknown>((res) => {
+  setTimeout(() => res(undefined), 3000);
+  db.ctx.gun.get(soul).get(key).once((v: unknown) => res(v), { wait: 500 });
+});
 function check(name: string, ok: boolean, detail?: unknown) {
   if (ok) { passes++; console.log(`  ✓ ${name}`); }
   else { failures++; console.log(`  ✗ ${name}`, detail ?? ''); }
@@ -162,6 +168,20 @@ async function main() {
   const relayCopy = await new Promise((res) => { setTimeout(() => res(undefined), 3000); archClient.get(`~${alice.session!.pub}`).get('posts').get('old-gone').once((v: unknown) => res(v), { wait: 1000 }); });
   check('the self-hosted relay refused to store it', relayCopy === undefined, relayCopy);
   stopProfile();
+
+  console.log('\nArchive and post lifespan (decay)');
+  let archive: Post[] = [];
+  const stopArchive = bob.social.subscribeArchive((p) => { archive = p; });
+  await waitFor('the archive lists kept posts', () => archive.some((p) => p.id === 'old-top'));
+  check('the archive leaves out unkept posts', !archive.some((p) => p.id === 'old-gone'));
+  const fresh = bob.moderation.lifespan({ ref: aliceRef('x'), createdAt: Date.now() - 3 * DAY })!;
+  check('a 3-day-old post is a tenth of the way through its month', Math.abs(fresh.fraction - 0.1) < 0.01 && !fresh.kept, fresh);
+  check('it expires 30 days after it was made', Math.abs(fresh.expiresAt - (Date.now() + 27 * DAY)) < 60_000);
+  const keptLife = bob.moderation.lifespan({ ref: aliceRef('old-top'), createdAt: Date.now() - 40 * DAY })!;
+  check('a kept post doesn’t age', keptLife.kept && keptLife.fraction === 0 && keptLife.expiresAt === Infinity, keptLife);
+  archClient.user().get('keep').get(aliceRef('old-top').replace(/\//g, '|')).put(null);
+  await waitFor('a post taken off the keep list leaves the archive', () => !archive.some((p) => p.id === 'old-top'));
+  stopArchive();
 
   console.log('\nEncrypted settings sync');
   await alice.settings.update({ quietMode: true, lainStyle: 'wired' });
@@ -390,6 +410,66 @@ async function main() {
   check('the current avatar never expires', !avatarRetention.removed.includes(avatar2.slice(6)) && (await fetchStatus(alice.media.resolveUri(avatar2))) === 200);
   const bobFile = await bob.media.upload(jpeg('bob'), { mime: 'image/jpeg' });
   stopReposts();
+
+  console.log('\nPresence (who is in the Wired)');
+  {
+    const carol = await make();
+    await carol.signUp({ username: 'carol', password: 'wired-presence-signal-9' });
+    const alicePub = alice.session!.pub;
+    const seen: Record<string, number | null> = { bob: null, carol: null };
+    const stops = [
+      bob.presence.subscribe(alicePub, (at) => { seen.bob = at; }),
+      carol.presence.subscribe(alicePub, (at) => { seen.carol = at; }),
+    ];
+    await alice.settings.update({ showActivity: true, privatePresence: false });
+    await alice.presence.beat();
+    await waitFor('public presence: anyone sees alice online', () => isOnline(seen.bob) && isOnline(seen.carol));
+    const rawPublic = await readRaw(bob, `~${alicePub}`, 'presence');
+    check('public presence is a plain timestamp', typeof rawPublic === 'string' && /"at":\d+/.test(rawPublic), rawPublic);
+
+    const publicAt = seen.bob!;
+    await alice.social.follow(bob.session!.pub);
+    await alice.settings.update({ privatePresence: true });
+    await waitFor('private presence: someone alice follows decrypts a fresh heartbeat', () => isOnline(seen.bob) && seen.bob! > publicAt, 20_000);
+    await waitFor('private presence: a stranger doesn’t', () => seen.carol === null);
+    const rawPrivate = await readRaw(bob, `~${alicePub}`, 'presence');
+    check('private presence is ciphertext', typeof rawPrivate === 'string' && !/"at"/.test(rawPrivate) && rawPrivate.includes('"c"'), rawPrivate);
+
+    await alice.social.unfollow(bob.session!.pub);
+    await waitFor('after an unfollow the key rotates and bob loses sight', () => seen.bob === null, 20_000);
+    await alice.social.follow(bob.session!.pub);
+    await waitFor('following again shares the new key', () => isOnline(seen.bob) && seen.bob! > publicAt, 20_000);
+
+    await alice.settings.update({ showActivity: false });
+    await waitFor('activity status off: nobody sees her', () => seen.bob === null && seen.carol === null);
+    await alice.settings.update({ showActivity: true, privatePresence: true });
+    for (const stop of stops) stop();
+    await carol.signOut();
+  }
+
+  console.log('\nLain reminders and memory (assistant)');
+  {
+    const at = Date.now() + 3_600_000;
+    const reminder = await alice.lain.addReminder({ text: 'water the plants', at });
+    await rejects('a reminder needs text', alice.lain.addReminder({ text: '  ', at }));
+    await waitFor('a reminder syncs to the second device, decrypted', () => alice2.lain.listReminders().some((r) => r.id === reminder.id && r.text === 'water the plants' && r.at === at));
+    const rawReminder = await new Promise<unknown>((res) => {
+      setTimeout(() => res(undefined), 3000);
+      alice2.ctx.gun.get(`~${alice.session!.pub}`).get('lain').get('reminders').get(reminder.id).once((v: unknown) => res(v), { wait: 500 });
+    });
+    check('a reminder is stored encrypted', typeof rawReminder === 'string' && !rawReminder.includes('plants'), rawReminder);
+    const later = await alice.lain.addReminder({ text: 'call the archivist', at: at - 1_800_000 });
+    check('reminders are listed soonest first', alice.lain.listReminders()[0]?.id === later.id);
+    await alice2.lain.deleteReminder(reminder.id);
+    await waitFor('deleting on one device removes it everywhere', () => !alice.lain.listReminders().some((r) => r.id === reminder.id));
+    const fact = await alice.lain.addMemory({ text: 'prefers tea to coffee', source: 'explicit', confidence: 0.9 });
+    await waitFor('a saved memory reaches the other device', () => alice2.lain.listMemory().some((f) => f.id === fact.id));
+    await alice.settings.update({ lainMemory: false, morningBrief: '07:30' });
+    await waitFor('assistant settings sync', () => alice2.settings.get().lainMemory === false && alice2.settings.get().morningBrief === '07:30');
+    await alice.settings.update({ lainMemory: true, morningBrief: '' });
+    await alice.lain.deleteMemory(fact.id);
+    await alice.lain.deleteReminder(later.id);
+  }
 
   console.log('\nAccount deletion');
   const bobPub = bob.session!.pub;

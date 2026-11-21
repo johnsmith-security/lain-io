@@ -1,0 +1,36 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.lainai'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.lainai"
+  defaultConfig {
+    consumerProguardFiles 'consumer-rules.pro'
+  }
+}
+
+// LiteRT-LM 0.19 is built with Kotlin 2.4; the app's toolchain (Expo) is on 2.2. Its API is plain
+// Kotlin, so this module can read the newer metadata safely. Remove when Expo moves to Kotlin 2.4.
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  compilerOptions.freeCompilerArgs.add('-Xskip-metadata-version-check')
+}
+
+dependencies {
+  // 0.19.x matches the litert-torch exporter that builds lain-e2b (older runtimes can't open its files).
+  implementation 'com.google.ai.edge.litertlm:litertlm-android:0.19.1'
+  // LiteRT-LM calls the interface-static SendChannel.close$default
+  // bridge added in kotlinx-coroutines 1.11.0. Earlier versions crash after
+  // generation completes with NoSuchMethodError.
+  implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0'
+  implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0'
+  // Lain's voice: Kokoro-82M through sherpa-onnx (on-device neural TTS), from the official
+  // v1.13.8 AAR (github.com/k2-fsa/sherpa-onnx/releases), unpacked because a library module
+  // can't depend on a local .aar: classes in libs/, native libs in src/main/jniLibs/.
+  implementation files('libs/sherpa-onnx-1.13.8.jar')
+  // Unpacks the voice model archive (.tar.bz2) after download.
+  implementation 'org.apache.commons:commons-compress:1.27.1'
+}

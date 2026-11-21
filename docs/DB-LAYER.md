@@ -68,10 +68,16 @@ Show a spinner on sign-up / sign-in / recovery: key stretching (PBKDF2, 600k rou
 - "···" menu: own post → `editPost(post.id, text)` / `deletePost(post.id)`. Others → `db.moderation.report({ kind: 'post', target: post.ref, reason })`, `db.safety.block(post.author)`.
 - Media and links: see "Media" below. `features/feed/PostCard.tsx` already renders `post.media`, `post.link` and reposts.
 - ↗ Relay (repost): `const { count, repostedByMe, toggle } = useReposts(post.ref)`; a repost has `post.repostOf`, so show the original with `usePost(post.repostOf)`.
-- The "2.4k online" counter has no data source (presence isn't built). Remove it or hide it.
+- Retention made visible (`features/feed/Decay.tsx`): `db.moderation.lifespan(post)` → `{ kept, expiresAt, fraction }` (null when retention isn't enforced). Cards fade, get scanlines and colour fringing as `fraction` rises, and flicker in their last days; a meter shows "fades in 12d" and the keep score (likers + 2 × reposters) against `KEEP_MIN_SCORE` = 5. Kept posts show "∞ ARCHIVED" and don't age.
+- Archive tab: `useArchiveFeed()` (`db.social.subscribeArchive`) lists the archivist's kept posts, live from the keep list.
+- "◉ N IN THE WIRED": `useOnlineCount(following)`; see Presence below.
 
 **Friends / Connections**
-- List: `const { items: pubs } = useFollowing()`, and one `useProfile(pub)` per row.
+- List: `const { items: pubs } = useFollowing()`, and one `useProfile(pub)` per row. `<OnlineDot pub={pub} />` (in `ui/`) lights up while they're online.
+
+**Presence** (`db.presence`, `src/db/presence.ts`)
+- A heartbeat every 60 s while the app runs (and on foreground via `db.wake()`); online = a heartbeat in the last `ONLINE_MS` (150 s). Hooks: `usePresence(pub)` → boolean, `useOnlineCount(pubs)`.
+- Settings decide what's published: `showActivity` off → nothing; `privatePresence` on (default) → the timestamp is encrypted with a key shared only with the people you follow, rotated when you unfollow someone; off → a public timestamp. Reading others works whatever your own settings are.
 - Search: `const pub = await db.usernames.resolve(query)`, then a profile card with `db.social.follow(pub)` / `unfollow(pub)`.
 - Followers: `useFollowers(session.pub)`.
 - ↗ button: `const conv = await db.messages.openDirect(pub)`, then open the Messages screen with `conv.id`.
@@ -92,8 +98,9 @@ Show a spinner on sign-up / sign-in / recovery: key stretching (PBKDF2, 600k rou
 **Lain tab**
 - Before chatting: `useLainConsent()`; `db.lain.setConsent({ learnLocal, trainRemote })` asks permission to learn.
 - Chat: `useLainChat(chatId)` (use `newId()`-style ids, or one fixed `'main'` chat). Save each turn with `db.lain.addChatMessage(chatId, 'you' | 'lain', text)`. 👍/👎 → `rateMessage(chatId, msgId, 1 | -1 | null)`.
-- Personalization for the model: `await db.lain.promptContext()` → `{ summary, facts }` to put in the system prompt. Native needs one change: today `systemInstruction` is hard-coded in `LainAiModule.kt`; make `loadModel(path, systemPrompt)` accept it.
-- "What Lain knows" (Settings): `useLainMemory()`, `addMemory`, `updateMemory`, `deleteMemory`, `clearMemory`.
+- Personalization for the model: `db.lain.listMemory()` (in memory, instant) goes into the system prompt when `settings.lainMemory` is on (`features/lain/assistant/context.ts`). When it changes, the next message starts a fresh conversation with `LainAi.resetConversation(prompt)`. `promptContext()` is the older async form.
+- "What Lain knows" (Settings → Lain as assistant): `useLainMemory()`, `addMemory`, `updateMemory`, `deleteMemory`, `clearMemory`. The `remember` / `forget` tools write here.
+- Reminders: `useLainReminders()`, `db.lain.addReminder({ text, at })`, `deleteReminder(id)`. Synced and encrypted; each device schedules its own notification (`assistant/notices.ts`), and reminders more than a day old are removed.
 - Activity signals (local only, ignored without consent): `db.lain.recordSignal({ kind: 'like' | 'post' | …, data })`. Call it from like/post/follow handlers.
 - Report a Lain reply: `db.moderation.report({ kind: 'lain-reply', target: msgId, reason })`.
 - Models: `db.registry.listModels()` (signed list), `db.lain.setActiveModel({ version })`.
@@ -109,7 +116,7 @@ Show a spinner on sign-up / sign-in / recovery: key stretching (PBKDF2, 600k rou
 - Limits: `MEDIA_LIMITS`. Errors are `MediaError` with readable messages.
 
 **Settings**
-- `const [settings, update] = useSettings()`. `lainStyle`, `selectedModel`, `privatePresence`, `quietMode`, `showActivity`, `readReceipts`, `typingIndicators`, and `showSensitiveMedia` replace the `useState`s. Before enabling `showSensitiveMedia`, confirm the user is 18+. Write with `update({ quietMode: true })`. Settings sync encrypted to the user's other devices.
+- `const [settings, update] = useSettings()`. `lainMemory` (default on) and `morningBrief` (`'07:30'` or `''`) drive the assistant. `lainStyle`, `selectedModel`, `privatePresence`, `quietMode`, `showActivity`, `readReceipts`, `typingIndicators`, and `showSensitiveMedia` replace the `useState`s. Before enabling `showSensitiveMedia`, confirm the user is 18+. Write with `update({ quietMode: true })`. Settings sync encrypted to the user's other devices.
 - Profile card / EDIT: `useProfile(session.pub)`, `db.profiles.updateMine({ name, bio, accent, avatar })`.
 - "Blocked connections": `Object.keys(useSafety()?.blocked ?? {}).length`; `db.safety.unblock(pub)`; muted words: `db.safety.setMutedWords([...])`.
 - "Sync & storage": configured relays + `settings.relays` (user-added; `update({ relays: [...] })` connects at once). Signed list: `db.registry.listRelays()`.
@@ -135,9 +142,11 @@ Show a spinner on sign-up / sign-in / recovery: key stretching (PBKDF2, 600k rou
 | Photos, videos, avatars | **not in Gun**: `MediaRef` (hash + thumb) in the post; bytes at `{serviceUrl}/lain/media/<sha>` (IPFS pin) | content hash; 30-day TTL unless popular; DM files encrypted |
 | Discovery, like/follower/reply pointers | `lain-io/index/<day>#`, `lain-io/likes/<h>#`, `lain-io/followers/<h>#`, `lain-io/replies/<h>#` | content-addressed; checked against signed data |
 | Settings, blocks, recovery email | `~pub/private/*` | encrypted to the account key |
+| Presence heartbeat | `~pub/presence`, `~pub/presenceKeys/<sha(viewer)>`, `~pub/epub` | signed; private mode encrypted to the people you follow |
 | Device keys | `~pub/devices/*`, `~pub/prekeys/*` | signed |
 | Message envelopes | `lain-io/mail/<day>/<mailbox>#` | Signal protocol + sealed sender; rotating mailbox ids |
-| Lain chats, memory, summary | `~pub/lain/*` | encrypted to the account key |
+| Lain chats, memory, summary, reminders | `~pub/lain/*` | encrypted to the account key |
+| Scheduled notices (reminders, morning brief) | device only (Android SharedPreferences + AlarmManager) | never synced; rebuilt from the synced reminders |
 | Usernames | `~registrar/usernames/<name>` | written only by the registrar |
 | Moderation list | `~moderation/moderation/{pubs,posts,media}` | written only by the moderation key |
 | Model + relay registry | `~release/models/*`, `~release/relays/*` | written only by the release key |

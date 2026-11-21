@@ -10,7 +10,8 @@ export const DEFAULT_SETTINGS: Settings = {
   appTheme: 'wired',
   lainStyle: 'vaporwave',
   lainVoice: 'wired',
-  selectedModel: 'lain-e2b',
+  selectedModel: 'lain-000',
+  testBuilds: false,
   privatePresence: true,
   quietMode: false,
   showActivity: true,
@@ -18,6 +19,8 @@ export const DEFAULT_SETTINGS: Settings = {
   typingIndicators: false,
   showSensitiveMedia: false,
   relays: [],
+  lainMemory: true,
+  morningBrief: '',
   updatedAt: 0,
 };
 

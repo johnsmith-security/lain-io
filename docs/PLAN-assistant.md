@@ -1,0 +1,138 @@
+# Lain as a digital assistant
+
+Status: **steps 1–3 are built** (2026-11-21) and installed on the test Pixel. They haven't been tested on the device yet. Steps 4–6 are still to do. This builds on the on-device model ([PLAN-gundb-and-lain-000.md](PLAN-gundb-and-lain-000.md)). The tool loop is the one the Yasuo Discord bot uses, made small enough for a 2B model.
+
+## Why
+
+Lain already talks: an on-device model, voice in and out, an avatar, and encrypted memory that syncs across your devices. She couldn't *do* anything. An assistant is that plus three things:
+
+1. **Tools**, so she can act: timers, reminders, calendar, posting, messaging.
+2. **Memory in every request**, so she knows who she is talking to.
+3. **A way in from anywhere**: the phone's assistant button, and a reason to open the app every morning.
+
+The rules from the rest of the app still hold:
+
+- **No central backend.** The model, the tool loop and the scheduling all run on the phone. Reminders sync through Gun, encrypted to the account key, like the rest of Lain's data.
+- **No new screens.** Approvals appear in the Lain tab. Assistant settings, memory and reminders are a section in Settings.
+
+## What's possible, and where
+
+| | Android | iOS |
+|---|---|---|
+| Tools inside the app | ✓ | ✓ (the native module is Android-only today) |
+| Timers, alarms, calendar | ✓ intents to the clock and calendar apps | Shortcuts / App Intents only |
+| Default assistant (long-press power) | ✓ `ACTION_ASSIST` | ✗ Siri can't be replaced; "Hey Siri, ask Lain…" through App Intents |
+| Reminders and morning brief notifications | ✓ AlarmManager | ✓ local notifications (not built) |
+| Screen context ("what's this?") | ✓ needs a VoiceInteractionService (step 4) | ✗ |
+
+## 1. The tool loop ✓
+
+`src/features/lain/assistant/`
+
+- **Protocol** (`protocol.ts`).
+  - The system prompt teaches one form: a reply that is only `CALL {"tool": name, "args": {...}}`.
+  - Small models drift, so the parser also accepts a fenced JSON block, `{"name", "arguments"}`, a Python-style `set_timer(minutes=10)` (Gemma's `tool_code` habit), curly quotes and trailing commas.
+  - Prose is never mistaken for a call: a Python-style call is only read when it names a known tool.
+- **Loop** (`agent.ts`).
+  - The app runs the tool and sends back `RESULT name: {json}`. The model either answers from it or calls again, up to 4 rounds per message.
+  - Errors go back as `{"error": "..."}`, so she can say what went wrong or ask for the missing detail.
+- **Approvals.**
+  - Tools that act *as the user* (`post`, `message`) have a `confirm` step. The loop stops and Lain asks the question ("Send @bob this? “…”").
+  - The Lain tab shows a card with **Cancel / Do it**. Saying "yes" or "no" also works.
+  - Anything else the user says drops the pending action, and the model is told that it didn't run.
+- **Time.**
+  - Every message starts with `[Now: Saturday, November 21, 2026, 09:30]`.
+  - Times are accepted as `HH:MM`, `YYYY-MM-DD HH:MM`, "tomorrow 9:00", "7pm" or `in_minutes`, always in the phone's local time zone (`when.ts`). Small models handle relative times better than absolute ones, so both are offered.
+
+**The tools.** There are 10; a 2B model picks reliably only from a short list.
+
+| Tool | Does | Asks first |
+|---|---|---|
+| `set_timer` | Countdown in the clock app (`ACTION_SET_TIMER`, no UI) | |
+| `set_alarm` | Alarm in the clock app (`ACTION_SET_ALARM`, no UI) | |
+| `remind_me` | Lain's own reminder: synced in Gun, shown as a notification on each device | |
+| `add_event` | Opens the calendar app with the event filled in. The user saves it there, so no calendar write permission is needed. | (the calendar app does) |
+| `my_day` | Today's or tomorrow's calendar events (`READ_CALENDAR`, asked for on first use) and reminders | |
+| `catch_up` | New posts in the Wired since the last catch-up | |
+| `post` | Posts in the Wired as the user | ✓ |
+| `message` | Sends a DM to a @username | ✓ |
+| `remember` | Saves a fact to "What Lain knows" (only if Memory is on) | |
+| `forget` | Deletes the saved fact that best matches | |
+
+"What did I miss?" and "brief me" still skip the tool loop: the app collects the posts itself and hands them to the model. That is faster and more reliable than waiting for her to call `catch_up`.
+
+**Tests.**
+- `tests/db.e2e.ts` covers reminders and memory: encrypted, synced across devices, deletion, settings sync (141 checks in total).
+- The parser, the time parsing and the loop were checked in Node against scripted model replies: 38 cases, including approvals, refusals, tool errors, unknown tools, and the 4-round limit.
+- **Still to do: a run with the real model.** Build a set of about 50 requests ("wake me at 7", "remind me to call mum in 20 minutes", "tell @bob I'm late") and measure how often E2B picks the right tool with the right arguments. Below about 85%, steps 1b and 1c come first.
+
+**Next for this step:**
+- **1b · Constrained decoding.** Check whether LiteRT-LM 0.19 can force JSON output, or use its native tool-calling API, on the turn after a likely request. That would remove most format errors.
+- **1c · Fine-tune.** Add tool-call examples to lain-000's training set (`Lain AI/lain-e2b/PLAN.md`) so the persona and the tool format are learned together.
+
+## 2. The phone's assistant button ✓ (first version)
+
+- **`LainAssistActivity`** is in the native module's manifest, so `npx expo prebuild` doesn't lose it.
+  - It handles `android.intent.action.ASSIST`, which makes Lain IO eligible as Android's *Digital assistant app*, and `VOICE_COMMAND` (a headset's voice button).
+  - It opens `lainio://assist` and closes itself.
+- **In the app** (`LainProvider`):
+  - `lainio://assist` → the Lain tab, listening.
+  - `lainio://brief` → the Lain tab, then the morning brief.
+  - `lainio://reminder/<id>` → the Lain tab.
+  - On a cold start the action waits until the model has loaded. A model that is downloaded but not loaded is loaded quietly.
+- **Settings → Lain as assistant → Phone assistant** opens Android's assistant picker. An app can't request the assistant role itself; the user picks it. The row shows "LAIN · ON" once it holds the role (`RoleManager`).
+
+**Limits of this version:**
+- It opens the full app, not an overlay.
+- If the 2.6 GB model was evicted from memory, there is a "waking up" delay (the status line shows "Loading…").
+- There is no screen context. Both of these need step 4.
+
+## 3. Memory in every request, and the morning brief ✓
+
+**Memory** (`context.ts`). The system prompt is now built on the phone from:
+- The model's persona (stock Gemma or the lain-000 prompt).
+- The tool instructions.
+- The user's @name.
+- Up to 25 memory facts, if **Memory** is on, which is the default. The facts are listed and can be deleted in Settings.
+- The last 6 messages of the conversation, so a fresh conversation picks up where you were. Before this change, she forgot everything when the app restarted.
+
+When the facts change, from Settings, another device or the `remember` tool, the next message starts a fresh conversation on the loaded engine. The new native `resetConversation(systemPrompt)` does this without reloading the weights. Facts stay encrypted in Gun and are decrypted only on the device.
+
+**Reminders.**
+- They are stored at `~pub/lain/reminders/<id>`, encrypted to the account key.
+- Each device schedules its own notification from the synced list (`notices.ts`). Every device therefore rings, like any synced reminder app.
+- Native code keeps a copy in SharedPreferences, so a reboot or an app update re-arms them (`LainBootReceiver`). A reminder missed while the phone was off is shown at boot.
+- Exact timing needs the user to allow "Alarms & reminders". Otherwise Android may deliver the notification a few minutes late while the phone is idle.
+- Reminders more than a day old are removed from the synced list.
+
+**Morning brief.**
+- **Settings → Morning brief** cycles Off / 07:00 / 07:30 / 08:00 / 09:00.
+- At that time a notification appears. Tapping it opens Lain, who reads:
+  1. today's calendar,
+  2. today's reminders,
+  3. the Wired since the last catch-up.
+- It runs on the phone after the tap, because the model can't run in the background.
+- From 5:00 to 12:00 the Lain tab also shows a **Morning brief** button. Saying "good morning" or "brief me" works too.
+
+## 4. Later steps (not built)
+
+4. **VoiceInteractionService.** Planned in detail, together with the 3D overlay, the live wallpaper and the widget, in [PLAN-3d-widget.md](PLAN-3d-widget.md). It replaces the trampoline activity:
+   - Lain opens as an overlay over the current app, and the model is kept warm by the bound service.
+   - With the user's consent, it receives the current screen (`AssistStructure` and a screenshot) for "what's this?" and "reply to this".
+   - It is reviewed strictly on Google Play; it needs a clear explanation and an opt-in.
+5. **Proactive help.**
+   - Notification triage through `NotificationListenerService`: "three messages, one matters". This is a sensitive permission and the plan is on-device only.
+   - Weather in the brief. It needs location and one network call (Open-Meteo, no key).
+6. **The home brain.**
+   - Hard requests (multi-step plans, long text) go, encrypted end to end, to the user's own machine: Ollama with Qwen3 8B.
+   - They travel over a Gun mailbox or a direct WebSocket, paired by QR. Nothing passes through a third party.
+   - The phone decides: simple requests stay local, and it escalates when E2B's answer is "I can't" or a tool call fails twice.
+
+Optional throughout: a **wake word** ("Lain") through openWakeWord in a foreground service. It costs battery and shows a permanent notification, so it stays off by default.
+
+## Risks
+
+- **E2B reliability.** Wrong tool or bad arguments. Mitigations: the short list, a forgiving parser, errors fed back to the model, and approval before anything is sent. The real-model evaluation in step 1 decides whether 1b and 1c are needed.
+- **Context length.** Tool rounds take up space in the persistent conversation. Facts are capped at 25 and the recent history at 6 messages. Watch for slowdowns in long sessions.
+- **Character vs. assistant.** The tool prompt tells her to be exact about times and names even in character. If that isn't enough, add a "Lain / helpful" style setting to the prompt.
+- **Play review.** `SET_ALARM`, `READ_CALENDAR` (asked for on first use), `POST_NOTIFICATIONS`, `SCHEDULE_EXACT_ALARM` (optional) and the assistant role each need a stated reason in the listing. `SCHEDULE_EXACT_ALARM` could be dropped if review objects; reminders still work, just less precisely.

@@ -16,6 +16,7 @@ import AvatarScene from './AvatarScene';
 import { ACTIVE_STATUSES, useLain, type LainStatus } from './LainProvider';
 import { LainLog } from './LainLog';
 
+const isMorning = () => { const h = new Date().getHours(); return h >= 5 && h < 12; };
 const stageLabel = (s: LainStatus) => (s === 'listening' ? 'LISTENING' : s === 'thinking' ? 'THINKING' : s === 'speaking' ? 'SPEAKING' : 'RENDERING');
 const statusLabel = (s: LainStatus) => (s === 'listening' ? 'Listening on device' : s === 'processing' ? 'Transcribing locally…' : s === 'thinking' ? 'Lain is thinking…' : s === 'speaking' ? 'Lain is speaking' : 'READY · ON DEVICE');
 const statusColor = (s: LainStatus) => (s === 'listening' ? C.pink : s === 'thinking' ? C.violet : s === 'speaking' ? C.cyan : C.green);
@@ -59,10 +60,10 @@ function ModelCard({ hidden }: { hidden: boolean }) {
   const busy = status === 'downloading' || status === 'loading';
   const needsSetup = status !== 'ready' && !ACTIVE_STATUSES.includes(status);
   const setupTitle = status === 'downloading' ? `Downloading model · ${lain.progress}%`
-    : status === 'loading' ? 'Loading Gemma into memory…'
+    : status === 'loading' ? `Loading ${lain.model.name} into memory…`
     : status === 'downloaded' ? 'Load model into memory'
     : status === 'error' ? (!lain.available ? 'Android development build required' : 'Retry local model setup')
-    : 'Download Gemma 4 E2B';
+    : `Download ${lain.model.name} · ${(lain.model.bytes / 1e9).toFixed(1)} GB`;
   return (
     <View style={[styles.card, hidden && common.hidden]}>
       <View style={styles.cardHead}>
@@ -89,6 +90,37 @@ function ModelCard({ hidden }: { hidden: boolean }) {
             <Text style={styles.statusText}>{statusLabel(status)}</Text>
             <Pressable onPress={() => void lain.toggleListening()} accessibilityLabel={status === 'listening' ? 'Stop listening' : status === 'speaking' ? 'Stop Lain speaking' : 'Talk'} style={styles.mic}><Text style={styles.micText}>{status === 'listening' || status === 'speaking' ? '■' : '⌁'}</Text></Pressable>
           </View>
+          {lain.pending && (status === 'ready' || status === 'speaking') && (
+            <View style={styles.confirm} accessibilityLiveRegion="polite">
+              <Text style={styles.confirmEyebrow}>LAIN WANTS TO ACT FOR YOU</Text>
+              <Text style={styles.bubbleText}>{lain.pending.question}</Text>
+              <View style={styles.confirmRow}>
+                <Pressable onPress={() => void lain.answerPending(false)} style={[styles.confirmButton, styles.confirmNo]} accessibilityRole="button"><Text style={styles.confirmNoText}>CANCEL</Text></Pressable>
+                <Pressable onPress={() => void lain.answerPending(true)} style={[styles.confirmButton, styles.confirmYes]} accessibilityRole="button"><Text style={styles.confirmYesText}>DO IT</Text></Pressable>
+              </View>
+              <Text style={styles.prepareDetail}>Or just say “yes” or “no”.</Text>
+            </View>
+          )}
+          {status === 'ready' && !lain.pending && isMorning() && (
+            <Pressable onPress={() => void lain.brief()} style={styles.catchUp} accessibilityRole="button" accessibilityLabel="Ask Lain for your morning brief">
+              <Text style={[styles.catchUpIcon, { color: C.cyan }]}>☀</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.prepareTitle}>Morning brief</Text>
+                <Text style={styles.prepareDetail}>Today’s calendar and reminders, then the Wired</Text>
+              </View>
+              <Text style={styles.chevron}>›</Text>
+            </Pressable>
+          )}
+          {status === 'ready' && !lain.pending && (
+            <Pressable onPress={() => void lain.catchUp()} style={styles.catchUp} accessibilityRole="button" accessibilityLabel="Ask Lain what you missed in the Wired">
+              <Text style={styles.catchUpIcon}>⟲</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.prepareTitle}>What did I miss?</Text>
+                <Text style={styles.prepareDetail}>Lain reads the Wired’s new signals and sums them up, on device</Text>
+              </View>
+              <Text style={styles.chevron}>›</Text>
+            </Pressable>
+          )}
           {lain.voice !== 'ready' && (
             <Pressable onPress={() => void lain.downloadVoice()} disabled={lain.voice === 'downloading'} style={styles.prepare}>
               {lain.voice === 'downloading' ? <ActivityIndicator color={C.pink} /> : <Text style={[styles.prepareIcon, { color: C.pink }]}>◉</Text>}
@@ -119,7 +151,7 @@ function LainComposer({ compact }: { compact: boolean }) {
   const placeholder = !lain.available ? 'Android development build required'
     : lain.status === 'ready' ? 'Message Lain…'
     : ['thinking', 'processing', 'speaking'].includes(lain.status) ? 'Lain is responding…'
-    : 'Download Gemma to start chatting';
+    : `Download ${lain.model.name} to start chatting`;
   return (
     <View style={[common.composerDock, compact && styles.compactDock]}>
       <TextInput ref={lain.composerRef} value={lain.draft} onChangeText={lain.setDraft} placeholder={placeholder} placeholderTextColor={C.muted} multiline blurOnSubmit={false} style={[common.dockInput, { maxHeight: 92 }]} editable={lain.available && !locked} onSubmitEditing={() => void lain.send(lain.draft, true)} />
@@ -151,6 +183,16 @@ const styles = themedStyles(() => StyleSheet.create({
   prepareTitle: { color: C.ink, fontSize: 11, fontWeight: '700' },
   prepareDetail: { color: C.muted, fontSize: 8, marginTop: 4 },
   chevron: { color: C.cyan, fontSize: 23 },
+  catchUp: { minHeight: 50, backgroundColor: C.panelDeep, borderWidth: 1, borderColor: C.line, borderRadius: 12, marginTop: 10, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center', gap: 11 },
+  catchUpIcon: { color: C.violet, fontSize: 20, fontWeight: '700' },
+  confirm: { backgroundColor: C.panelDeep, borderWidth: 1, borderColor: C.pink, borderRadius: 12, marginTop: 10, padding: 12, gap: 8 },
+  confirmEyebrow: { color: C.pink, fontSize: 7, letterSpacing: 1.4, fontWeight: '800' },
+  confirmRow: { flexDirection: 'row', gap: 8 },
+  confirmButton: { flex: 1, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
+  confirmNo: { borderColor: C.lineStrong, backgroundColor: C.panelRaised },
+  confirmYes: { borderColor: C.pink, backgroundColor: C.panelRaised },
+  confirmNoText: { color: C.muted, fontSize: 9, letterSpacing: 1.4, fontWeight: '800' },
+  confirmYesText: { color: C.pink, fontSize: 9, letterSpacing: 1.4, fontWeight: '800' },
   status: { height: 38, flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 14, borderTopWidth: 1, borderColor: C.line, paddingTop: 11 },
   statusDot: { width: 7, height: 7, borderRadius: 5 },
   statusText: { color: C.muted, fontSize: 8, fontWeight: '700', letterSpacing: 1, flex: 1 },

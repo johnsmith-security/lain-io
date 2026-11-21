@@ -106,6 +106,29 @@ export class Moderation {
   isMediaBanned(hash: string) { return this.banned.media.has(hash); }
   isKept(ref: string) { return this.kept.has(modKey(ref)); }
 
+  /** Every post on the keep list (refs), whatever their state; Social filters bans and blocks. */
+  keptRefs(): string[] {
+    const out: string[] = [];
+    for (const key of this.kept) {
+      const at = key.lastIndexOf('|');
+      if (at > 0 && at < key.length - 1) out.push(`${key.slice(0, at)}/${key.slice(at + 1)}`);
+    }
+    return out;
+  }
+
+  /**
+   * Where a post is in its month: null when retention isn't enforced. `fraction` runs 0 → 1 from
+   * creation to deletion (posts from before the epoch count from the epoch). Kept posts don't age.
+   */
+  lifespan(post: { ref: string; createdAt: number }, now = Date.now()): { kept: boolean; expiresAt: number; fraction: number } | null {
+    const { archivistPub, retentionDays, retentionEpoch } = this.ctx.config;
+    if (!archivistPub || !retentionDays) return null;
+    const total = retentionDays * 86_400_000;
+    const born = Math.max(Math.min(post.createdAt || now, now), retentionEpoch || 0);
+    if (this.isKept(post.ref)) return { kept: true, expiresAt: Infinity, fraction: 0 };
+    return { kept: false, expiresAt: born + total, fraction: Math.min(1, Math.max(0, (now - born) / total)) };
+  }
+
   /** True when a post is past retention and isn't on the keep list (it's gone from the network). */
   isExpired(post: { ref: string; createdAt: number }, now = Date.now()): boolean {
     const { archivistPub, retentionDays, retentionEpoch } = this.ctx.config;

@@ -5,13 +5,13 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { C } from '../../theme/colors';
 import { Eyebrow } from '../../ui/Eyebrow';
 
-import { MODELS as MODEL_REGISTRY, isInstalled, resolveModel, type LainModelId } from '../../../modules/lain-ai/src';
+import { isInstalled, isUsable, resolveModel, type LainModelId } from '../../../modules/lain-ai/src';
+import { useModels } from '../lain/modelCatalog';
 
 export type ModelId = LainModelId;
 export type LainLook = 'vaporwave' | 'wired';
 export type LainVoiceEffect = 'wired' | 'clean';
 
-const MODELS = Object.values(MODEL_REGISTRY);
 const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
 
 const VOICES = [
@@ -24,22 +24,25 @@ const LOOKS = [
   { id: 'wired', icon: '◈', name: 'The Wired', sub: 'COOL · MINIMAL' },
 ] as const;
 
-export function ModelChoice({ value, onChange }: { value: ModelId; onChange: (value: ModelId) => void }) {
+export function ModelChoice({ value, testBuilds, onChange }: { value: ModelId; testBuilds: boolean; onChange: (value: ModelId) => void }) {
+  const models = useModels();
+  const options = { isInstalled, models, testBuilds };
+  const current = resolveModel(value, options).id;
   return (
     <>
       <Eyebrow>LAIN'S MIND</Eyebrow>
       <Text style={styles.hint}>Choose the model profile for your Lain.</Text>
       <View style={styles.models}>
-        {MODELS.map((model) => {
-          const selected = resolveModel(value, isInstalled).id === model.id;
-          const usable = model.available || isInstalled(model);
+        {Object.values(models).map((model) => {
+          const selected = current === model.id;
+          const usable = isUsable(model, options);
           return (
             <Pressable key={model.id} accessibilityRole="radio" accessibilityState={{ selected, disabled: !usable }} disabled={!usable} onPress={() => onChange(model.id)} style={[styles.model, selected && styles.modelSelected, !usable && styles.modelUnavailable]}>
               <View style={styles.modelTop}>
                 <Text style={styles.modelName}>{model.name}</Text>
                 <View style={[styles.radio, selected && styles.radioSelected]}>{selected && <View style={styles.radioInner} />}</View>
               </View>
-              <Text style={styles.modelTag}>{model.available ? `${model.tag} · ${gb(model.bytes)}` : usable ? `${model.tag} · TEST BUILD` : 'COMING SOON'}</Text>
+              <Text style={styles.modelTag}>{model.available ? `${model.tag} · ${gb(model.bytes)}` : usable ? `TEST BUILD${model.version ? ` V${model.version}` : ''} · ${gb(model.bytes)} · NOT RELEASED` : 'COMING SOON'}</Text>
               <Text style={styles.modelDetail}>{model.detail}</Text>
             </Pressable>
           );

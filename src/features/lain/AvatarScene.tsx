@@ -127,6 +127,52 @@ function jawRig(model: THREE.Object3D): ((open: number) => void) | null {
   return (open: number) => pose(direction * open * JAW_MAX);
 }
 
+/**
+ * How far her lips move for a vowel shape, in the model's own units (≈ metres; her lip bones sit
+ * ±8.6 mm from the centre line). Small on purpose: she speaks softly, and the face is tiny on screen.
+ */
+const LIPS = { spread: 0.0016, round: 0.0021, pucker: 0.0014, lift: 0.0004 };
+
+/**
+ * Lip shapes from the six lip bones (上唇/下唇 .L/.R and the 中 centre ones), which the model has
+ * even though it has no visemes. `shape` −1 rounds them ("oo": corners in, lips forward), +1 spreads
+ * them ("ee": corners out and back, upper lip up a touch). Offsets are given in model space and
+ * converted once into each bone's parent frame, so they ride along with the jaw and head.
+ */
+function lipRig(model: THREE.Object3D): ((open: number, shape: number) => void) | null {
+  const spec = [
+    { name: '上唇.L', side: 1, upper: true }, { name: '上唇.R', side: -1, upper: true }, { name: '中上唇', side: 0, upper: true },
+    { name: '下唇.L', side: 1, upper: false }, { name: '下唇.R', side: -1, upper: false }, { name: '中下唇', side: 0, upper: false },
+  ];
+  model.updateWorldMatrix(true, true);
+  const bones = spec.flatMap(({ name, side, upper }) => {
+    const bone = model.getObjectByName(name);
+    if (!bone?.parent) return [];
+    const parent = bone.parent;
+    const world = bone.getWorldPosition(new THREE.Vector3());
+    const inModel = model.worldToLocal(world.clone());
+    const restLocal = parent.worldToLocal(world.clone());
+    // A model-space unit step along `axis`, expressed in the parent's frame.
+    const along = (axis: THREE.Vector3) => parent.worldToLocal(model.localToWorld(inModel.clone().add(axis))).sub(restLocal);
+    return [{ bone, side, upper, rest: bone.position.clone(), x: along(new THREE.Vector3(1, 0, 0)), y: along(new THREE.Vector3(0, 1, 0)), z: along(new THREE.Vector3(0, 0, 1)) }];
+  });
+  if (bones.length < 4) return null;
+  const offset = new THREE.Vector3();
+  return (open: number, shape: number) => {
+    // Lips shape vowels even when nearly closed ("oo"), but less so in silence.
+    const weight = Math.min(1, 0.35 + open * 1.5);
+    const spread = Math.max(0, shape) * weight;
+    const round = Math.max(0, -shape) * weight;
+    for (const b of bones) {
+      const outward = b.side * (spread * LIPS.spread - round * LIPS.round);
+      const forward = (b.side ? 0.6 : 1) * round * LIPS.pucker - spread * 0.0004;
+      const up = b.upper ? spread * LIPS.lift : 0;
+      offset.copy(b.x).multiplyScalar(outward).addScaledVector(b.z, forward).addScaledVector(b.y, up);
+      b.bone.position.copy(b.rest).add(offset);
+    }
+  };
+}
+
 type AvatarActivity = 'missing' | 'downloaded' | 'downloading' | 'loading' | 'ready' | 'thinking' | 'listening' | 'processing' | 'speaking' | 'error';
 
 export default function AvatarScene({ animationState = 'ready', stageHeight = 300, fill = false, visualStyle = 'vaporwave', mouth }: { animationState?: AvatarActivity; stageHeight?: number; fill?: boolean; visualStyle?: 'vaporwave' | 'wired'; mouth?: MouthTrack }) {
@@ -294,7 +340,10 @@ export default function AvatarScene({ animationState = 'ready', stageHeight = 30
       const idle = createIdle(model);
       const openJaw = jawRig(model);
       if (!openJaw) console.warn('[Lain model] no jaw bone (下顎); she will speak without moving her mouth.');
+      const shapeLips = lipRig(model);
+      if (!shapeLips) console.warn('[Lain model] lip bones missing; vowels won’t change her lip shape.');
       let mouthOpen = 0;
+      let lipShape = 0;
       const render = () => {
         frameRef.current = requestAnimationFrame(render);
         if (visualStyleRef.current !== lastVisualStyle) {
@@ -322,7 +371,12 @@ export default function AvatarScene({ animationState = 'ready', stageHeight = 30
         // Opens quickly on a syllable, closes a little slower: reads as speech, not flapping.
         mouthOpen += (target - mouthOpen) * (target > mouthOpen ? 0.6 : 0.3);
         openJaw?.(mouthOpen);
-        idle.update(t, listening ? 'listening' : thinking ? 'thinking' : speaking ? 'speaking' : 'idle', mouthOpen);
+        // Lip shape: from the voice's own track when it sends one; otherwise improvised while speaking.
+        const heardShape = mouthRef.current?.sampleShape(Date.now());
+        const shapeTarget = heardShape ?? (speaking ? 0.55 * Math.sin(t * 4.7) * Math.sin(t * 1.9 + 1) : 0);
+        lipShape += (shapeTarget - lipShape) * 0.35;
+        shapeLips?.(mouthOpen, lipShape);
+        idle.update(t, listening ? 'listening' : thinking ? 'thinking' : speaking ? 'speaking' : currentState === 'error' ? 'error' : 'idle', mouthOpen);
         const spin = spinRef.current;
         if (!spin.dragging && spin.velocity !== 0) {
           spin.yaw += spin.velocity;

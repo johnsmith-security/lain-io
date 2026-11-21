@@ -6,6 +6,7 @@
 //   ~pub/lain/chatIndex/<chatId>      SEA.encrypt({title, updatedAt}) | null
 //   ~pub/lain/memory/<factId>         SEA.encrypt(LainMemoryFact) | null
 //   ~pub/lain/profile                 SEA.encrypt({summary, updatedAt})
+//   ~pub/lain/reminders/<id>         SEA.encrypt(LainReminder) | null   (each device also schedules a notification)
 //   ~pub/lain/consent                 JSON LainConsent              (signed, readable: it's a permission, not data)
 //   ~pub/lain/model                   JSON ActiveModel              (signed)
 // Local only (never leaves the device):
@@ -13,7 +14,7 @@
 
 import { newId, safeJson } from './encoding';
 import { type Ctx, accountNs, collectMap, decryptWith, encryptFor, meNode, putAck, readOnce, requirePair, subscribeLeaf, subscribeMap, throttle } from './graph';
-import type { ActiveModel, LainChatMessage, LainConsent, LainMemoryFact, SignalEvent, Unsubscribe } from './types';
+import type { ActiveModel, LainChatMessage, LainConsent, LainMemoryFact, LainReminder, SignalEvent, Unsubscribe } from './types';
 
 const MAX_SIGNALS = 5000;
 const pad = (n: number) => String(n).padStart(15, '0');
@@ -21,6 +22,9 @@ export const DEFAULT_CONSENT: LainConsent = { learnLocal: false, trainRemote: fa
 
 export class LainData {
   private memory = new Map<string, LainMemoryFact>();
+  private reminders = new Map<string, LainReminder>();
+  private reminderListeners = new Set<(list: LainReminder[]) => void>();
+  private notifyReminders = throttle(() => { const list = this.listReminders(); for (const cb of this.reminderListeners) cb(list); });
   private consent: LainConsent = DEFAULT_CONSENT;
   private stops: Unsubscribe[] = [];
   private memoryListeners = new Set<(facts: LainMemoryFact[]) => void>();
@@ -46,9 +50,22 @@ export class LainData {
       if (fact && fact.id === id) this.memory.set(id, fact); else this.memory.delete(id);
       this.notifyMemory();
     }));
+    this.stops.push(subscribeMap(meNode(this.ctx).get('lain').get('reminders'), async (id, raw) => {
+      const r = await decryptWith<LainReminder>(raw, pair);
+      if (r && r.id === id) this.reminders.set(id, r); else this.reminders.delete(id);
+      this.notifyReminders();
+    }));
   }
 
-  stop() { for (const s of this.stops) s(); this.stops = []; this.memory.clear(); this.consent = DEFAULT_CONSENT; }
+  stop() {
+    for (const s of this.stops) s();
+    this.stops = [];
+    this.memory.clear();
+    this.reminders.clear();
+    this.consent = DEFAULT_CONSENT;
+    this.notifyMemory();
+    this.notifyReminders();
+  }
 
   // ---------- consent ----------
 
@@ -168,6 +185,31 @@ export class LainData {
     await putAck(meNode(this.ctx).get('lain').get('profile'), null);
   }
 
+  // ---------- reminders ----------
+
+  /** Soonest first. */
+  listReminders(): LainReminder[] { return [...this.reminders.values()].sort((a, b) => a.at - b.at); }
+  subscribeReminders(cb: (list: LainReminder[]) => void): Unsubscribe { this.reminderListeners.add(cb); cb(this.listReminders()); return () => { this.reminderListeners.delete(cb); }; }
+
+  async addReminder(input: { text: string; at: number }): Promise<LainReminder> {
+    const { pair } = requirePair(this.ctx);
+    const text = input.text.trim().slice(0, 300);
+    if (!text) throw new Error('A reminder needs text.');
+    if (!Number.isFinite(input.at)) throw new Error('A reminder needs a time.');
+    const reminder: LainReminder = { id: newId(), text, at: Math.round(input.at), createdAt: Date.now() };
+    this.reminders.set(reminder.id, reminder);
+    this.notifyReminders();
+    await putAck(meNode(this.ctx).get('lain').get('reminders').get(reminder.id), await encryptFor(reminder, pair));
+    return reminder;
+  }
+
+  async deleteReminder(id: string): Promise<void> {
+    requirePair(this.ctx);
+    this.reminders.delete(id);
+    this.notifyReminders();
+    await putAck(meNode(this.ctx).get('lain').get('reminders').get(id), null);
+  }
+
   // ---------- profile summary ----------
 
   async getProfileSummary(): Promise<{ summary: string; updatedAt: number } | null> {
@@ -221,6 +263,7 @@ export class LainData {
   async wipeMine(): Promise<void> {
     for (const chat of await this.listChats()) await this.deleteChat(chat.chatId);
     await this.clearMemory();
+    for (const id of [...this.reminders.keys()]) await this.deleteReminder(id);
     await putAck(meNode(this.ctx).get('lain').get('consent'), null);
     await putAck(meNode(this.ctx).get('lain').get('model'), null);
     this.clearSignals();

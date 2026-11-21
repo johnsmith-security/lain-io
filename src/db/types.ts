@@ -88,6 +88,8 @@ export type Settings = {
   /** How Lain's voice sounds: through the Wired (filtered, a little static) or clean. */
   lainVoice: 'wired' | 'clean';
   selectedModel: string;
+  /** Developer option: list Lain models that are published for testing but not released yet. */
+  testBuilds?: boolean;
   privatePresence: boolean;
   quietMode: boolean;
   showActivity: boolean;
@@ -97,6 +99,10 @@ export type Settings = {
   showSensitiveMedia: boolean;
   /** Extra relay URLs added by the user (merged with the configured peers). */
   relays: string[];
+  /** Lain uses "What Lain knows" in her replies, and may save things you ask her to remember. */
+  lainMemory?: boolean;
+  /** Daily morning brief notification at this local time ('07:30'), or '' for off. */
+  morningBrief?: string;
   updatedAt: number;
 };
 
@@ -168,6 +174,15 @@ export type LainMemoryFact = {
   confidence: number;
   createdAt: number;
   updatedAt: number;
+};
+
+/** Something Lain was asked to remind you of (docs/PLAN-assistant.md). */
+export type LainReminder = {
+  id: string;
+  text: string;
+  /** When to remind (epoch ms). */
+  at: number;
+  createdAt: number;
 };
 
 export type LainConsent = { learnLocal: boolean; trainRemote: boolean; at: number };

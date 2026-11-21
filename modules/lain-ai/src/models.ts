@@ -1,7 +1,7 @@
 // The on-device models Lain can run on. Each is one .litertlm file the app downloads once.
 // Plan: Lain AI/lain-e2b/PLAN.md §8.
 
-export type LainModelId = 'lain-e2b' | 'gemma-4-e2b';
+export type LainModelId = 'lain-000' | 'gemma-4-e2b';
 
 export type LainModel = {
   id: LainModelId;
@@ -17,9 +17,15 @@ export type LainModel = {
   bytes: number;
   /** Given to the engine as the system instruction. */
   systemPrompt: string;
-  /** False until the file is published; the option is shown but can't be picked. */
+  /** Released to everyone. False = hidden unless "test builds" is on (or the file was sideloaded). */
   available: boolean;
+  /** Where the current version is published ({id, version, url, sha256, bytes, systemPrompt, public?}). */
+  manifestUrl?: string;
+  /** Published version from the manifest (the file name carries it, so a new version is a new download). */
+  version?: number;
 };
+
+const MODEL_HOST = 'https://models.lain.xn--tckwe';
 
 /** Stock Gemma has to be told who she is, at length. */
 const STOCK_PROMPT =
@@ -35,17 +41,20 @@ const STOCK_PROMPT =
 const TUNED_PROMPT = "You are Lain. Your replies are spoken aloud: no markdown, lists, emoji or links, and reply in the user's language.";
 
 export const MODELS: Record<LainModelId, LainModel> = {
-  'lain-e2b': {
-    id: 'lain-e2b',
+  'lain-000': {
+    id: 'lain-000',
     name: 'Lain',
     tag: 'TUNED FOR HER VOICE',
     detail: 'Gemma 4 E2B fine-tuned to be Lain. Runs on this device, private and offline.',
-    file: 'lain-e2b-v1.litertlm',
-    url: 'https://models.lain.xn--tckwe/lain-e2b-v1.litertlm',
+    // v1 until the manifest says otherwise (see withManifest).
+    file: 'lain-000-v1.litertlm',
+    url: `${MODEL_HOST}/lain-000-v1.litertlm`,
     sha256: null,
-    bytes: 3_000_000_000,
+    bytes: 2_642_755_584,
     systemPrompt: TUNED_PROMPT,
     available: false,
+    manifestUrl: `${MODEL_HOST}/lain-000.json`,
+    version: 1,
   },
   'gemma-4-e2b': {
     id: 'gemma-4-e2b',
@@ -63,12 +72,42 @@ export const MODELS: Record<LainModelId, LainModel> = {
 
 export const DEFAULT_MODEL: LainModelId = 'gemma-4-e2b';
 
+export type ModelManifest = { id: string; version: number; url: string; sha256: string; bytes: number; systemPrompt?: string; public?: boolean };
+
+/** Apply a published manifest to a model. Anything malformed or off-host is ignored (the built-in entry stays). */
+export function withManifest(model: LainModel, raw: unknown): LainModel {
+  const m = raw as Partial<ModelManifest> | null;
+  if (!m || m.id !== model.id) return model;
+  if (!Number.isInteger(m.version) || (m.version as number) < 1) return model;
+  if (typeof m.url !== 'string' || !m.url.startsWith(`${MODEL_HOST}/`)) return model;
+  if (typeof m.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(m.sha256)) return model;
+  if (typeof m.bytes !== 'number' || m.bytes <= 0) return model;
+  return {
+    ...model,
+    version: m.version,
+    file: `${model.id}-v${m.version}.litertlm`,
+    url: m.url,
+    sha256: m.sha256,
+    bytes: m.bytes,
+    systemPrompt: typeof m.systemPrompt === 'string' && m.systemPrompt.trim() ? m.systemPrompt : model.systemPrompt,
+    available: m.public === true,
+  };
+}
+
 /** Installed = downloaded or sideloaded (a test build pushed with adb), so usable before it's published. */
 export type IsInstalled = (model: LainModel) => boolean;
 
-/** Settings may hold an old or unpublished id; fall back to one that can be used. */
-export function resolveModel(id: string | undefined | null, isInstalled?: IsInstalled): LainModel {
-  // 'lain-000' was the placeholder "Lain" option before the fine-tune existed.
-  const model = MODELS[(id === 'lain-000' ? 'lain-e2b' : id) as LainModelId];
-  return model && (model.available || isInstalled?.(model)) ? model : MODELS[DEFAULT_MODEL];
+export type ModelOptions = { isInstalled?: IsInstalled; models?: Record<LainModelId, LainModel>; testBuilds?: boolean };
+
+/** Can be picked: released, or (test builds on) downloadable, or already on the device. */
+export function isUsable(model: LainModel, { isInstalled, testBuilds = false }: ModelOptions = {}): boolean {
+  return model.available || testBuilds || Boolean(isInstalled?.(model));
+}
+
+/** Settings may hold an old or unreleased id; fall back to one that can be used. */
+export function resolveModel(id: string | undefined | null, options: ModelOptions = {}): LainModel {
+  const models = options.models ?? MODELS;
+  // 'lain-e2b' was the working name of the fine-tune before it was published as lain-000.
+  const model = models[(id === 'lain-e2b' ? 'lain-000' : id) as LainModelId];
+  return model && isUsable(model, options) ? model : models[DEFAULT_MODEL];
 }
