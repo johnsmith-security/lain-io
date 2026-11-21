@@ -3,6 +3,7 @@
 // request here, starting the JS runtime first if the app isn't running, so it needs no screen:
 // it is imported by index.js before the app itself. The conversation is the same as the Lain tab's
 // (brain.ts) and is saved to the same chat, so it shows up there.
+import { AppRegistry } from 'react-native';
 import { LainAi } from '../../../modules/lain-ai/src';
 import { getDb, initDb, type LainDb, type Settings } from '../../db/native';
 import { errorMessage } from '../../lib/alerts';
@@ -16,14 +17,17 @@ async function database(): Promise<LainDb> {
 
 async function handle(id: string, text: string, locked: boolean) {
   const reply = (answer: string, pending: string | null = null, ran: string[] = []) => LainAi?.coreReply?.(id, answer, pending, ran);
+  console.info('[Lain headless] request', id);
   try {
     const db = await database();
+    console.info('[Lain headless] db ready, session:', Boolean(db.session));
     if (!db.session) { reply('Open Lain IO and sign in first, then I can help from here.'); return; }
     const settings = (db.settings.get() ?? {}) as Settings;
     const save = (role: 'you' | 'lain', line: string) => db.lain.addChatMessage(CHAT_ID, role, line).catch((e) => console.warn('[Lain] could not save message', e));
     void save('you', text);
     const base = LainAi?.getBasePrompt?.() ?? '';
     const recent = (await db.lain.listChat(CHAT_ID).catch(() => [])).slice(-6);
+    console.info('[Lain headless] thinking');
     const turn = await converse(text, {
       env: { db, settings, now: Date.now(), locked },
       systemPrompt: () => systemPromptFor(db, settings, base, recent),
@@ -39,7 +43,11 @@ async function handle(id: string, text: string, locked: boolean) {
 export function startHeadlessBrain() {
   if (started || !LainAi?.coreAttach) return;
   started = true;
-  LainAi.addListener('onCoreRequest', ({ id, text, locked }: { id: string; text: string; locked: boolean }) => { void handle(id, text, Boolean(locked)); });
+  // Each request runs as a headless task: without a screen, React Native pauses JS timers except
+  // while a task runs, and the database needs them.
+  AppRegistry.registerHeadlessTask('LainAsk', () => async ({ id, text, locked }: { id: string; text: string; locked: boolean }) => {
+    await handle(id, text, Boolean(locked));
+  });
   LainAi.coreAttach();
 }
 

@@ -212,8 +212,13 @@ object LainCore {
     return model.withLock {
       if (conversation != null) return@withLock true
       val p = prefs()
-      val path = p.getString(PREF_LAST_PATH, null)
-      if (!p.getBoolean(PREF_AUTO_LOAD, false) || path == null || !File(path).isFile) return@withLock false
+      // The model the app loaded last; builds before 2026-11-21 didn't record it, so then the newest
+      // downloaded (or sideloaded) model file.
+      val path = p.getString(PREF_LAST_PATH, null)?.takeIf { File(it).isFile }
+        ?: listOfNotNull(app.getExternalFilesDir("models"), File(app.filesDir, "models"))
+          .flatMap { it.listFiles { f -> f.isFile && f.name.endsWith(".litertlm") && f.length() > 0 }?.toList().orEmpty() }
+          .maxByOrNull { it.lastModified() }?.absolutePath
+      if (!p.getBoolean(PREF_AUTO_LOAD, false) || path == null) return@withLock false
       Log.i(TAG, "Loading ${File(path).name} for a request from outside the app")
       loadLocked(path, p.getString(PREF_LAST_PROMPT, null))
       true
@@ -221,6 +226,7 @@ object LainCore {
   }
 
   suspend fun generate(prompt: String): String {
+    Log.i(TAG, "generate: ${prompt.length} chars, loaded=$isLoaded")
     cancelUnload()
     if (!ensureLoaded()) throw IllegalStateException("Load the Lain model before sending a message.")
     return model.withLock {
@@ -405,13 +411,16 @@ object LainCore {
     AvatarFeed.activity = AvatarActivity.THINKING
     updateState { it.copy(heard = text, reply = "", pending = null, error = "") }
     try {
+      Log.i(TAG, "ask: brainReady=$brainReady loaded=$isLoaded")
       wakeBrain()
       withTimeout(30_000) { while (!brainReady) delay(100) }
+      Log.i(TAG, "ask: brain ready, sending request")
       val id = UUID.randomUUID().toString()
       val reply = CompletableDeferred<CoreReply>()
       waiting[id] = reply
-      emit("onCoreRequest", mapOf("id" to id, "text" to text, "locked" to locked))
+      runTask(id, text, locked)
       val answer = try { withTimeout(180_000) { reply.await() } } finally { waiting.remove(id) }
+      Log.i(TAG, "ask: answered (${answer.answer.length} chars, pending=${answer.pending != null})")
       updateState { it.copy(reply = answer.answer, pending = answer.pending) }
       return answer
     } catch (error: Throwable) {
@@ -426,18 +435,32 @@ object LainCore {
 
   /** From JS: the answer to request [id]. */
   fun reply(id: String, answer: String, pending: String?, ran: List<String>) {
+    Log.i(TAG, "reply for $id: known=${waiting.containsKey(id)}")
     waiting[id]?.complete(CoreReply(answer, pending, ran))
+  }
+
+  /**
+   * Hands the request to JS as a headless task (headless.ts, "LainAsk"). Without a screen, React
+   * Native pauses JS timers, and the database waits on timers; a running headless task keeps them going.
+   */
+  private suspend fun runTask(id: String, text: String, locked: Boolean) = withContext(Dispatchers.Main) {
+    val host = (app as? com.facebook.react.ReactApplication)?.reactHost ?: error("No React host")
+    val context = withTimeout(30_000) { var c = host.currentReactContext; while (c == null) { delay(100); c = host.currentReactContext }; c }
+    val data = com.facebook.react.bridge.Arguments.createMap().apply {
+      putString("id", id); putString("text", text); putBoolean("locked", locked)
+    }
+    com.facebook.react.jstasks.HeadlessJsTaskContext.getInstance(context)
+      .startTask(com.facebook.react.jstasks.HeadlessJsTaskConfig("LainAsk", data, 180_000, true))
   }
 
   /** Starts React Native without an activity, so its JS (and the brain) runs. */
   private suspend fun wakeBrain() {
     if (brainReady) return
     withContext(Dispatchers.Main) {
-      // ReactApplication.reactHost.start(), by reflection: this module doesn't compile against React Native.
       try {
-        val host = app.javaClass.getMethod("getReactHost").invoke(app)
+        val host = (app as? com.facebook.react.ReactApplication)?.reactHost
         if (host == null) Log.w(TAG, "No React host; the brain can't start outside the app")
-        else { Log.i(TAG, "Starting the JS runtime for a request from outside the app"); host.javaClass.getMethod("start").invoke(host) }
+        else { Log.i(TAG, "Starting the JS runtime for a request from outside the app"); host.start() }
       } catch (error: Throwable) {
         Log.w(TAG, "Could not start the JS runtime", error)
       }

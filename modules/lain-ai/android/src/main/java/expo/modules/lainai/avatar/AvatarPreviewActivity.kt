@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.SurfaceView
 import kotlin.math.sin
+import kotlinx.coroutines.launch
 
 /**
  * Developer check of the native avatar (docs/PLAN-3d-widget.md, phase 1). Only adb can open it
@@ -30,7 +31,16 @@ class AvatarPreviewActivity : Activity() {
       shiftY = intent.getFloatExtra("shiftY", 0f).toDouble(),
     )
     avatar = AvatarRenderer(this, framing).also { it.attach(surface) }
-    handler.post(cycle)
+    // `--es ask "set a timer for 1 minute"`: sends it through the panel's path (LainCore.ask), for testing.
+    val ask = intent.getStringExtra("ask")
+    if (ask != null) {
+      expo.modules.lainai.core.LainCore.init(this)
+      kotlinx.coroutines.MainScope().launch {
+        val reply = runCatching { expo.modules.lainai.core.LainCore.ask(ask, locked = false) }
+        android.util.Log.i("LainPreview", "ask \"$ask\" → $reply")
+        reply.getOrNull()?.let { expo.modules.lainai.core.LainCore.speak(it.answer) }
+      }
+    } else handler.post(cycle)
   }
 
   private val cycle = object : Runnable {

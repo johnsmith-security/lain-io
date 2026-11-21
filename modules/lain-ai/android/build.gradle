@@ -48,6 +48,10 @@ dependencies {
   implementation 'com.google.android.filament:gltfio-android:1.71.5'
   implementation 'com.google.android.filament:filament-utils-android:1.71.5'
 
+  // LainCore starts the JS runtime (ReactApplication.reactHost) for requests from outside the app.
+  // The version comes from the app (React Native's Gradle plugin).
+  compileOnly 'com.facebook.react:react-android'
+
   testImplementation 'junit:junit:4.13.2'
   // android.jar's org.json is a stub on the JVM.
   testImplementation 'org.json:json:20240303'
