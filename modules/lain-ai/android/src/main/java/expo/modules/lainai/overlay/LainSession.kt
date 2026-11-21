@@ -39,7 +39,7 @@ import kotlinx.coroutines.launch
 private const val TAG = "LainOverlay"
 
 /** Tools whose result is another app on screen: the panel steps aside for it. */
-private val OPENS_AN_APP = setOf("add_event")
+private val OPENS_AN_APP = setOf("add_event", "open_app", "navigate", "call", "text", "play_music")
 
 /**
  * The panel long-press power opens (docs/PLAN-3d-widget.md, phase 3): Lain in 3D over the current
@@ -66,6 +66,8 @@ class LainSession(context: Context) : VoiceInteractionSession(context) {
   private var hasPending = false
   private var closeAfterSpeaking = false
   private var visible = false
+  /** Her streamed reply finished playing before the brain's answer arrived (short replies). */
+  private var spokeAlready = false
 
   private val events = LainCore.Listener { name, body, owner ->
     main.post { onCoreEvent(name, body, owner) }
@@ -174,6 +176,8 @@ class LainSession(context: Context) : VoiceInteractionSession(context) {
     if (!scope.isActiveScope()) scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     LainCore.init(context)
     LainCore.addListener(events)
+    // A conversation: she can be interrupted by voice while the panel is open.
+    LainCore.interruptible = true
     avatar?.resume()
     followUps = 0
     hasPending = LainCore.state.pending != null
@@ -188,6 +192,7 @@ class LainSession(context: Context) : VoiceInteractionSession(context) {
     visible = false
     expo.modules.lainai.surfaces.LainSurfaces.setPanelOpen(context, false)
     LainCore.removeListener(events)
+    LainCore.interruptible = false
     LainCore.cancelListening()
     // A reply still being spoken finishes; the panel just isn't on screen.
     avatar?.pause()
@@ -236,7 +241,16 @@ class LainSession(context: Context) : VoiceInteractionSession(context) {
         val message = body["message"] as? String
         if (message.isNullOrBlank()) quietEnd() else { setPhase(Phase.IDLE, "LAIN"); reply.text = message }
       }
-      "onSpeechDone" -> if (phase == Phase.SPEAKING) afterSpeaking()
+      "onSpeechDone" -> when (phase) {
+        Phase.SPEAKING -> afterSpeaking()
+        Phase.THINKING -> spokeAlready = true
+        else -> {}
+      }
+      // Her reply as she says it (streamed), before the brain has finished the turn.
+      "onReplyText" -> if (phase == Phase.THINKING || phase == Phase.SPEAKING) reply.text = body["text"] as? String ?: ""
+      "onSpeechState" -> if (owner == null && body["state"] == "speaking" && phase == Phase.THINKING) setPhase(Phase.THINKING, "LAIN")
+      // You talked over her: she stopped; now she listens.
+      "onBargeIn" -> listen()
     }
   }
 
@@ -257,6 +271,7 @@ class LainSession(context: Context) : VoiceInteractionSession(context) {
     reply.text = ""
     approvals.visibility = View.GONE
     setPhase(Phase.THINKING, "THINKING…")
+    spokeAlready = false
     val locked = (context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
     scope.launch {
       try {
@@ -266,7 +281,12 @@ class LainSession(context: Context) : VoiceInteractionSession(context) {
         approvals.visibility = if (hasPending) View.VISIBLE else View.GONE
         closeAfterSpeaking = answer.ran.any { it in OPENS_AN_APP }
         setPhase(Phase.SPEAKING, "LAIN")
-        LainCore.speak(answer.answer)
+        when {
+          // Streamed: she has been speaking while she wrote it (or already finished).
+          answer.spoken && spokeAlready -> afterSpeaking()
+          answer.spoken -> {}
+          else -> LainCore.speak(answer.answer)
+        }
       } catch (error: Throwable) {
         Log.w(TAG, "request failed", error)
         setPhase(Phase.IDLE, "LAIN")
@@ -280,9 +300,9 @@ class LainSession(context: Context) : VoiceInteractionSession(context) {
   private fun afterSpeaking() {
     setPhase(Phase.IDLE, "LAIN")
     if (closeAfterSpeaking) { hide(); return }
-    // One follow-up (or the yes/no she asked for) without tapping again.
+    // A conversation: she listens again after every answer, until you stop talking (quietEnd).
     followUps++
-    if (hasPending || followUps <= 1) listen() else main.postDelayed({ if (phase == Phase.IDLE && visible) hide() }, 4000)
+    if (followUps <= 12 || hasPending) listen() else main.postDelayed({ if (phase == Phase.IDLE && visible) hide() }, 4000)
   }
 
   private fun openApp() {

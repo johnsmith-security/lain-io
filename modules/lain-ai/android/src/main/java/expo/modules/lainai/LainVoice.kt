@@ -97,49 +97,96 @@ internal class LainVoice(private val dir: File, private val emit: (String, Map<S
     generator.execute { runCatching { engine() }.onFailure { Log.w(VOICE_TAG, "Voice prewarm failed", it) } }
   }
 
+  /** Speaks [text] (all at once; sentences are generated and played one after another). */
   fun speak(text: String, wired: Boolean) {
-    val id = generation.incrementAndGet()
-    generator.execute {
-      if (id != generation.get()) return@execute
-      try {
-        val engine = engine()
-        // Playing the samples at a higher rate than they were made at is the pitch lift.
-        val sampleRate = Math.round(engine.sampleRate() * PITCH_FACTOR).toInt()
-        val fx = WiredFx(sampleRate, wired)
-        val queue = LinkedBlockingQueue<Audio>()
-        val player = Thread({
-          // Nothing above this thread catches: an escaped exception would kill the app.
-          try {
-            play(id, sampleRate, queue)
-          } catch (error: Throwable) {
-            Log.e(VOICE_TAG, "Lain's voice playback failed", error)
-            if (generation.compareAndSet(id, id + 1)) { // also stops generation at the next sentence
-              emit("onSpeechError", mapOf("message" to "Lain's voice could not play: ${error.message ?: error.javaClass.simpleName}"))
-              emit("onSpeechState", mapOf("state" to "idle"))
+    Stream(wired).apply { append(text); finish() }
+  }
+
+  /**
+   * One reply spoken as it arrives: [append] each sentence as the model writes it, then [finish].
+   * Starting another stream (or speak / stop) cuts this one off.
+   */
+  inner class Stream(private val wired: Boolean) {
+    private val id = generation.incrementAndGet()
+    private var queue: LinkedBlockingQueue<Audio>? = null
+    private var fx: WiredFx? = null
+    private var sampleRate = 0
+    private var failed = false
+
+    fun append(text: String) {
+      if (text.isBlank()) return
+      generator.execute {
+        if (id != generation.get() || failed) return@execute
+        guard {
+          val q = start()
+          val effects = fx!!
+          val rate = sampleRate
+          // Must be a real class, not a lambda: sherpa's JNI looks up invoke([F)Ljava/lang/Integer;
+          // by name, which Kotlin's invokedynamic lambdas don't have (NoSuchMethodError -> abort).
+          val onSentence = object : (FloatArray) -> Int {
+            override fun invoke(chunk: FloatArray): Int {
+              if (id != generation.get()) return 0
+              // The mouth follows the clean speech, before the Wired hiss and static.
+              val hop = rate / MOUTH_FRAMES_PER_SECOND
+              q.put(Audio(effects.process(chunk.copyOf()), mouthTrack(chunk, hop), mouthShape(chunk, hop, rate)))
+              q.put(Audio(effects.pause(SENTENCE_PAUSE_MS)))
+              return 1
             }
           }
-        }, "lain-voice-player").apply { start() }
-        queue.put(Audio(fx.open()))
-        // Must be a real class, not a lambda: sherpa's JNI looks up invoke([F)Ljava/lang/Integer;
-        // by name, which Kotlin's invokedynamic lambdas don't have (NoSuchMethodError -> abort).
-        val onSentence = object : (FloatArray) -> Int {
-          override fun invoke(chunk: FloatArray): Int {
-            if (id != generation.get()) return 0
-            // The mouth follows the clean speech, before the Wired hiss and static.
-            val hop = sampleRate / MOUTH_FRAMES_PER_SECOND
-            queue.put(Audio(fx.process(chunk.copyOf()), mouthTrack(chunk, hop), mouthShape(chunk, hop, sampleRate)))
-            queue.put(Audio(fx.pause(SENTENCE_PAUSE_MS)))
-            return 1
+          engine().generateWithCallback(text, LAIN_SPEAKER, LAIN_SPEED, onSentence)
+        }
+      }
+    }
+
+    /** No more text: the player finishes what's queued and then reports done. */
+    fun finish() {
+      generator.execute {
+        if (failed) return@execute
+        val q = queue
+        if (q == null) {
+          // Nothing was said.
+          if (id == generation.get()) { emit("onSpeechDone", mapOf("done" to true)); emit("onSpeechState", mapOf("state" to "idle")) }
+          return@execute
+        }
+        q.put(Audio(fx!!.close()))
+        q.put(END)
+      }
+    }
+
+    /** Opens the audio output on the first sentence. Runs on the generator thread. */
+    private fun start(): LinkedBlockingQueue<Audio> {
+      queue?.let { return it }
+      val engine = engine()
+      // Playing the samples at a higher rate than they were made at is the pitch lift.
+      sampleRate = Math.round(engine.sampleRate() * PITCH_FACTOR).toInt()
+      val effects = WiredFx(sampleRate, wired).also { fx = it }
+      val q = LinkedBlockingQueue<Audio>().also { queue = it }
+      val rate = sampleRate
+      Thread({
+        // Nothing above this thread catches: an escaped exception would kill the app.
+        try {
+          play(id, rate, q)
+        } catch (error: Throwable) {
+          Log.e(VOICE_TAG, "Lain's voice playback failed", error)
+          if (generation.compareAndSet(id, id + 1)) { // also stops generation at the next sentence
+            emit("onSpeechError", mapOf("message" to "Lain's voice could not play: ${error.message ?: error.javaClass.simpleName}"))
+            emit("onSpeechState", mapOf("state" to "idle"))
           }
         }
-        engine.generateWithCallback(text, LAIN_SPEAKER, LAIN_SPEED, onSentence)
-        queue.put(Audio(fx.close()))
-        queue.put(END)
-        player.join()
+      }, "lain-voice-player").start()
+      q.put(Audio(effects.open()))
+      return q
+    }
+
+    private fun guard(work: () -> Unit) {
+      try {
+        work()
       } catch (error: Throwable) {
+        failed = true
         Log.e(VOICE_TAG, "Lain's voice failed", error)
         val damaged = tts == null && error.message?.contains("Load model") == true
         if (damaged) File(dir, ".ready").delete() // the app offers the download again
+        queue?.put(END)
         if (id == generation.get()) {
           val message = if (damaged) "Lain's voice files are damaged. Download her voice again." else "Lain's voice failed: ${error.message ?: error.javaClass.simpleName}"
           emit("onSpeechError", mapOf("message" to message))

@@ -5,8 +5,9 @@ import { PermissionsAndroid, Platform } from 'react-native';
 import { LainAi } from '../../../../modules/lain-ai/src';
 import type { LainDb, Settings } from '../../../db/native';
 import { catchUpSince, markCaughtUp, newSignals } from '../digest';
+import { calculate, convert, formatNumber } from './calc';
 import { scheduleReminder } from './notices';
-import { hhmm, parseClock, parseWhen, spokenWhen, startOfDay } from './when';
+import { hhmm, nowText, parseClock, parseWhen, spokenWhen, startOfDay } from './when';
 
 /** `locked`: the request came from the assistant panel over the lock screen (docs/PLAN-3d-widget.md §3). */
 export type ToolEnv = { db: LainDb; settings: Settings; now: number; locked?: boolean };
@@ -220,23 +221,194 @@ const TOOL_LIST: Tool[] = [
   },
 ];
 
+// ---------------- phone controls (PhoneControl.kt) ----------------
+
+type Contact = { name: string; number: string; type: string };
+
+/** "mum", "Bob", "+33 6 12…": a phone number, from the contacts when it's a name. */
+async function resolveContact(raw: unknown): Promise<Contact> {
+  const who = text(raw, 60);
+  if (!who) throw new Error('Who? Give a name or a number.');
+  if (/^[+\d][\d\s().-]{4,}$/.test(who)) return { name: who, number: who.replace(/[^\d+]/g, ''), type: '' };
+  if (!(await allowed(PermissionsAndroid.PERMISSIONS.READ_CONTACTS))) throw new Error('contacts permission is off; the user can allow it in the app');
+  const found = await needsNative('findContacts')(who);
+  if (!found.length) throw new Error(`no contact called ${who}`);
+  const sameName = found.filter((c) => c.name.toLowerCase() === found[0].name.toLowerCase());
+  if (sameName.length > 1 && !sameName.some((c) => c.type === 'mobile')) {
+    throw new Error(`${found[0].name} has several numbers (${sameName.map((c) => c.type || c.number).join(', ')}); ask which one`);
+  }
+  if (new Set(found.map((c) => c.name.toLowerCase())).size > 1 && found[0].name.toLowerCase() !== who.toLowerCase()) {
+    throw new Error(`several contacts match "${who}": ${[...new Set(found.map((c) => c.name))].slice(0, 4).join(', ')}; ask which one`);
+  }
+  return sameName.find((c) => c.type === 'mobile') ?? found[0];
+}
+
+const PHONE_TOOLS: Tool[] = [
+  {
+    name: 'call',
+    usage: '{"who": name or number}: phone someone (the app asks the user first)',
+    async confirm(args, env) {
+      unlocked(env);
+      const c = await resolveContact(args.who ?? args.name ?? args.to ?? args.number);
+      return `Call ${c.name}${c.type ? ` (${c.type})` : ''}?`;
+    },
+    async run(args, env) {
+      unlocked(env);
+      const c = await resolveContact(args.who ?? args.name ?? args.to ?? args.number);
+      await allowed(PermissionsAndroid.PERMISSIONS.CALL_PHONE);
+      const how = await needsNative('placeCall')(c.number);
+      return how === 'calling' ? { calling: c.name } : { opened_dialer: c.name, note: 'the user taps call' };
+    },
+  },
+  {
+    name: 'text',
+    usage: '{"who": name or number, "text": text}: write an SMS; the messaging app opens for the user to send it',
+    async run(args, env) {
+      unlocked(env);
+      const c = await resolveContact(args.who ?? args.name ?? args.to ?? args.number);
+      const body = text(args.text ?? args.message ?? args.body, 1000);
+      if (!body) throw new Error('What should the text say?');
+      await needsNative('composeText')(c.number, body);
+      return { opened_messages: c.name, text: body, note: 'the user taps send' };
+    },
+  },
+  {
+    name: 'flashlight',
+    usage: '{"on": true | false}: the phone\'s flashlight',
+    async run(args) {
+      const on = args.on !== false && args.on !== 'false' && args.state !== 'off';
+      await needsNative('setTorch')(on);
+      return { flashlight: on ? 'on' : 'off' };
+    },
+  },
+  {
+    name: 'volume',
+    usage: '{"level"?: 0-100, "change"?: "up" | "down" | "mute", "stream"?: "media" | "ring" | "alarm"}: the phone\'s volume',
+    async run(args) {
+      const change = text(args.change ?? args.direction, 10).toLowerCase();
+      const level = args.level !== undefined ? Number(args.level) : change === 'mute' ? 0 : undefined;
+      const step = level === undefined ? (change === 'down' ? -15 : change === 'up' ? 15 : undefined) : undefined;
+      if (level === undefined && step === undefined) throw new Error('Louder, quieter, or a level from 0 to 100?');
+      const stream = text(args.stream, 12) || 'media';
+      const now = await needsNative('setVolume')(stream, level === undefined || !Number.isFinite(level) ? null : Math.round(level), step ?? null);
+      return { stream, volume: `${now}%` };
+    },
+  },
+  {
+    name: 'do_not_disturb',
+    usage: '{"on": true | false, "minutes"?: number}: Do Not Disturb, optionally for a while',
+    async run(args) {
+      const on = args.on !== false && args.on !== 'false';
+      const minutes = Number(args.minutes ?? (Number(args.hours) * 60));
+      const ok = await needsNative('setDoNotDisturb')(on, on && Number.isFinite(minutes) && minutes > 0 ? Math.round(minutes) : null);
+      if (!ok) return { done: false, note: 'Android opened the Do Not Disturb access setting: the user allows Lain IO there, then asks again' };
+      return { do_not_disturb: on ? 'on' : 'off', ...(on && minutes > 0 ? { until: spokenWhen(Date.now() + minutes * 60_000) } : {}) };
+    },
+  },
+  {
+    name: 'open_app',
+    usage: '{"app": name}: open an app on the phone',
+    async run(args, env) {
+      unlocked(env);
+      const name = text(args.app ?? args.name, 40);
+      if (!name) throw new Error('Which app?');
+      const opened = await needsNative('openApp')(name);
+      if (!opened) throw new Error(`no app called ${name} on this phone`);
+      return { opened };
+    },
+  },
+  {
+    name: 'navigate',
+    usage: '{"to": place, "mode"?: "drive" | "walk" | "bike" | "transit"}: directions in the maps app',
+    async run(args) {
+      const to = text(args.to ?? args.destination ?? args.place, 120);
+      if (!to) throw new Error('Where to?');
+      await needsNative('navigate')(to, text(args.mode, 10) || null);
+      return { directions_to: to };
+    },
+  },
+  {
+    name: 'music',
+    usage: '{"action": "play" | "pause" | "next" | "previous", "search"?: artist or song}: control music, or play something',
+    async run(args) {
+      const search = text(args.search ?? args.query ?? args.song ?? args.artist, 120);
+      const action = text(args.action, 12).toLowerCase() || 'play';
+      if (search && action === 'play') { await needsNative('playMusic')(search); return { playing: search, note: 'the music app opens' }; }
+      await needsNative('mediaControl')(action);
+      return { done: action };
+    },
+  },
+  {
+    name: 'clock',
+    usage: '{"action": "cancel_timer" | "dismiss_alarm" | "snooze" | "show_alarms" | "show_timers"}: the clock app\'s timers and alarms',
+    async run(args) {
+      const action = text(args.action, 20).toLowerCase();
+      if (!['cancel_timer', 'dismiss_alarm', 'snooze', 'show_alarms', 'show_timers'].includes(action)) throw new Error('cancel the timer, dismiss or snooze the alarm, or show alarms?');
+      await needsNative('clockAction')(action);
+      return { done: action };
+    },
+  },
+  {
+    name: 'calculate',
+    usage: '{"expression": sum, e.g. "15% * 80" or "(3+4)*2"}: exact arithmetic (never do sums yourself)',
+    async run(args) {
+      const expression = text(args.expression ?? args.sum ?? args.query, 200);
+      if (!expression) throw new Error('What should I calculate?');
+      return { expression, result: formatNumber(calculate(expression)) };
+    },
+  },
+  {
+    name: 'convert',
+    usage: '{"value": number, "from": unit, "to": unit}: units (length, weight, volume, speed, temperature, time, data)',
+    async run(args) {
+      const value = Number(args.value ?? args.amount);
+      const from = text(args.from, 30); const to = text(args.to, 30);
+      if (!from || !to) throw new Error('From which unit to which?');
+      return { [`${formatNumber(value)} ${from}`]: `${formatNumber(convert(value, from, to))} ${to}` };
+    },
+  },
+];
+
 const STOP = new Set(['the', 'a', 'an', 'my', 'i', 'is', 'am', 'are', 'that', 'to', 'of', 'and', 'me', 'about', 'in', 'on']);
 function words(s: string): Set<string> {
   return new Set(s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1 && !STOP.has(w)));
 }
 
-export const TOOLS = new Map(TOOL_LIST.map((t) => [t.name, t]));
+const ALL_TOOLS = [...TOOL_LIST, ...PHONE_TOOLS];
+export const TOOLS = new Map(ALL_TOOLS.map((t) => [t.name, t]));
 export const TOOL_NAMES = new Set(TOOLS.keys());
+
+/**
+ * The tools offered with one message (router.ts picks them), as the lines the model reads.
+ * A 2B model chooses well from a few tools, so the system prompt teaches the format and each
+ * message lists only the tools that fit it.
+ */
+export function toolsLine(names: string[], now = new Date()): string {
+  const tools = names.map((n) => TOOLS.get(n)).filter((t): t is Tool => Boolean(t));
+  const head = `[Context, not to be read out. Now: ${nowText(now)}.`;
+  if (!tools.length) return `${head} No tools for this message: just talk.]`;
+  return [`${head} Tools for this message:`, ...tools.map((t) => `- ${t.name} ${t.usage}`), ']'].join('\n');
+}
 
 /** The part of the system prompt that teaches the tool format. */
 export const TOOLS_PROMPT = [
-  'You can also act for the user, on their phone and in Lain IO. When they ask for one of the things below, reply with ONLY one line:',
+  'You can also act for the user, on their phone and in Lain IO. Each message starts with a [Context …] block: the current time and the tools you can use for that message. Never read that block out or repeat the date.',
+  'When the user asks for one of the listed things, your whole reply is ONLY one line:',
   'CALL {"tool": "<name>", "args": {...}}',
+  'Never say you did something (set, started, turned on or off, called, played, muted, reminded, remembered, opened) without a RESULT: to do it, reply with the CALL line.',
   'Then stop. A RESULT line comes back; answer from it in one or two short sentences and say plainly what was done, with exact times and names. '
     + 'Never say you did something without a RESULT. If something needed is missing (what time? what text? to whom?), ask instead of guessing. '
     + 'Times are the user\'s local time; the current time is at the top of each message. For anything else, just talk. '
     + 'Messages are often spoken: if your name comes through as Lane or Elaine, they mean you, Lain.',
-  'Tools:',
-  ...TOOL_LIST.map((t) => `- ${t.name} ${t.usage}`),
-  'Example: "wake me at 7" → CALL {"tool": "set_alarm", "args": {"time": "07:00"}}',
+  'If they ask you to do something on the phone and no listed tool can, say plainly that you can\'t do that yet.',
+  'Never repeat the user\'s words and never write a RESULT yourself: the app sends it.',
+  'Examples of the user\'s message and your whole reply, when the tool is listed:',
+  'User: set a timer for 10 minutes\nYou: CALL {"tool": "set_timer", "args": {"minutes": 10}}',
+  'User: wake me at 7\nYou: CALL {"tool": "set_alarm", "args": {"time": "07:00"}}',
+  'User: remind me to call mum in 20 minutes\nYou: CALL {"tool": "remind_me", "args": {"text": "call mum", "in_minutes": 20}}',
+  'User: remember that I like rain\nYou: CALL {"tool": "remember", "args": {"fact": "likes rain"}}',
+  'User: call dad\nYou: CALL {"tool": "call", "args": {"who": "dad"}}',
+  'User: torch on\nYou: CALL {"tool": "flashlight", "args": {"on": true}}',
+  'User: play some jazz\nYou: CALL {"tool": "music", "args": {"action": "play", "search": "jazz"}}',
+  'User: what\'s 15% of 80\nYou: CALL {"tool": "calculate", "args": {"expression": "15% * 80"}}',
 ].join('\n');

@@ -27,6 +27,23 @@ function parseJson(raw: string): unknown {
   try { return JSON.parse(fixed); } catch { return null; }
 }
 
+/** `{"tool": "x", "args": {"a": 1` → closes what was left open (a small model stops early). */
+function closeJson(text: string, from: number): string | null {
+  const start = text.indexOf('{', from);
+  if (start < 0) return null;
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (inString) { if (c === '\\') i++; else if (c === '"') inString = false; }
+    else if (c === '"') inString = true;
+    else if (c === '{') depth++;
+    else if (c === '}') depth--;
+  }
+  if (depth <= 0) return null;
+  return text.slice(start).trimEnd() + (inString ? '"' : '') + '}'.repeat(depth);
+}
+
 function asCall(value: unknown, known: Set<string>): ToolCall | null {
   if (!value || typeof value !== 'object') return null;
   const o = value as Record<string, unknown>;
@@ -55,14 +72,26 @@ function pythonCall(text: string, known: Set<string>): ToolCall | null {
 
 /** The tool call in a model reply, or null when it's an ordinary answer. */
 export function parseToolCall(reply: string, known: Set<string>): ToolCall | null {
-  const text = reply.trim();
+  // A small model sometimes invents the RESULT that should come back; ignore everything from there.
+  const text = reply.replace(/\bRESULT\b[\s\S]*$/, '').trim();
   const marker = /\bCALL\b\s*:?/i.exec(text);
   if (marker) {
-    const json = balanced(text, marker.index);
+    const json = balanced(text, marker.index) ?? closeJson(text, marker.index);
     const call = json ? asCall(parseJson(json), known) : null;
     if (call) return call;
     const py = pythonCall(text.slice(marker.index), known);
     if (py) return py;
+  }
+  // `remind_me {"text": …}`: a known tool's name, then its arguments.
+  const named = /^\W*([a-z_]{2,30})\s*:?\s*(\{[\s\S]*)$/.exec(text);
+  if (named && known.has(named[1])) {
+    const json = balanced(named[2], 0) ?? closeJson(named[2], 0);
+    const args = json ? parseJson(json) : null;
+    if (args && typeof args === 'object' && !Array.isArray(args)) {
+      const o = args as Record<string, unknown>;
+      // Either the bare arguments, or a full {"tool", "args"} object after the name.
+      return asCall('args' in o || 'tool' in o ? o : { tool: named[1], args: o }, known);
+    }
   }
   // A reply that is only JSON (often fenced) and names a tool.
   const bare = text.replace(/^```[a-z_]*\s*/i, '').replace(/```\s*$/, '').trim();

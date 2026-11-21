@@ -7,6 +7,7 @@ import { AppRegistry } from 'react-native';
 import { LainAi } from '../../../modules/lain-ai/src';
 import { getDb, initDb, type LainDb, type Settings } from '../../db/native';
 import { errorMessage } from '../../lib/alerts';
+import { runEval } from './assistant/eval';
 import { CHAT_ID, converse, systemPromptFor } from './brain';
 
 let started = false;
@@ -16,7 +17,7 @@ async function database(): Promise<LainDb> {
 }
 
 async function handle(id: string, text: string, locked: boolean) {
-  const reply = (answer: string, pending: string | null = null, ran: string[] = []) => LainAi?.coreReply?.(id, answer, pending, ran);
+  const reply = (answer: string, pending: string | null = null, ran: string[] = [], spoken = false) => LainAi?.coreReply?.(id, answer, pending, ran, spoken);
   console.info('[Lain headless] request', id);
   try {
     const db = await database();
@@ -33,7 +34,7 @@ async function handle(id: string, text: string, locked: boolean) {
       systemPrompt: () => systemPromptFor(db, settings, base, recent),
     });
     void save('lain', turn.answer);
-    reply(turn.answer, turn.pending?.question ?? null, turn.ran);
+    reply(turn.answer, turn.pending?.question ?? null, turn.ran, turn.spoken);
   } catch (failure) {
     reply(errorMessage(failure, 'Lain could not answer right now.').slice(0, 180));
   }
@@ -47,6 +48,10 @@ export function startHeadlessBrain() {
   // while a task runs, and the database needs them.
   AppRegistry.registerHeadlessTask('LainAsk', () => async ({ id, text, locked }: { id: string; text: string; locked: boolean }) => {
     await handle(id, text, Boolean(locked));
+  });
+  // Developer measurement of tool choice (eval.ts), started over adb.
+  AppRegistry.registerHeadlessTask('LainEval', () => async ({ mode }: { mode: string }) => {
+    try { await runEval(await database(), mode === 'all' ? 'all' : 'routed'); } catch (e) { console.warn('[Lain eval] failed', e); }
   });
   LainAi.coreAttach();
 }

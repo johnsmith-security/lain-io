@@ -150,6 +150,8 @@ object LainAssistant {
 
   fun fire(context: Context, id: String) {
     val notice = prefs(context).getString(id, null)?.let(Notice::fromJson) ?: return
+    // A silent job, not a notification: Do Not Disturb "for 2 hours" ends here.
+    if (id == PhoneControl.DND_OFF) { PhoneControl.endDnd(context); prefs(context).edit().remove(id).apply(); return }
     show(context, notice)
     if (notice.daily) schedule(context, notice.copy(at = nextDaily(notice.at, System.currentTimeMillis())))
     else prefs(context).edit().remove(id).apply()

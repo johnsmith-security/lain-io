@@ -41,7 +41,7 @@ class LainAiModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("LainAi")
-    Events("onModelDownloadProgress", "onVoiceDownloadProgress", "onVoiceMouth", "onSpeechResult", "onSpeechError", "onSpeechState", "onSpeechDone", "onSpeechPartial", "onCoreRequest")
+    Events("onModelDownloadProgress", "onVoiceDownloadProgress", "onVoiceMouth", "onSpeechResult", "onSpeechError", "onSpeechState", "onSpeechDone", "onSpeechPartial", "onCoreRequest", "onBargeIn", "onReplyText")
 
     OnCreate {
       LainCore.init(context())
@@ -129,6 +129,15 @@ class LainAiModule : Module() {
 
     AsyncFunction("generate") Coroutine { prompt: String -> LainCore.generate(prompt) }
 
+    /** Like generate; with `speak`, plain-talk replies are spoken sentence by sentence as they're written. */
+    AsyncFunction("generateStream") Coroutine { prompt: String, speak: Boolean ->
+      val result = LainCore.generateStream(prompt, speak)
+      mapOf("text" to result.text, "spoken" to result.spoken)
+    }
+
+    /** A spoken conversation is going on in the Lain tab: she can be interrupted by voice. */
+    Function("setInterruptible") { on: Boolean -> LainCore.interruptible = on; true }
+
     // A fresh conversation on the loaded engine with a new system prompt (memory changed, or the
     // assistant's context needs rebuilding). Cheap: the weights stay in memory.
     AsyncFunction("resetConversation") Coroutine { systemPrompt: String -> LainCore.reset(systemPrompt); true }
@@ -186,13 +195,27 @@ class LainAiModule : Module() {
       LainAssistant.openAssistantSettings(context(), appContext.currentActivity); true
     }.runOnQueue(Queues.MAIN)
 
+    // ---------- phone controls (PhoneControl.kt) ----------
+
+    AsyncFunction("findContacts") Coroutine { query: String -> withContext(Dispatchers.IO) { PhoneControl.findContacts(context(), query) } }
+    AsyncFunction("placeCall") { number: String -> PhoneControl.call(context(), appContext.currentActivity, number) }.runOnQueue(Queues.MAIN)
+    AsyncFunction("composeText") { number: String, body: String -> PhoneControl.composeText(context(), appContext.currentActivity, number, body); true }.runOnQueue(Queues.MAIN)
+    AsyncFunction("setTorch") { on: Boolean -> PhoneControl.torch(context(), on); true }
+    AsyncFunction("setVolume") { stream: String?, percent: Int?, step: Int? -> PhoneControl.volume(context(), stream, percent, step) }.runOnQueue(Queues.MAIN)
+    AsyncFunction("setDoNotDisturb") { on: Boolean, minutes: Int? -> PhoneControl.dnd(context(), appContext.currentActivity, on, minutes) }.runOnQueue(Queues.MAIN)
+    AsyncFunction("openApp") { name: String -> PhoneControl.openApp(context(), appContext.currentActivity, name) }.runOnQueue(Queues.MAIN)
+    AsyncFunction("navigate") { destination: String, mode: String? -> PhoneControl.navigate(context(), appContext.currentActivity, destination, mode); true }.runOnQueue(Queues.MAIN)
+    AsyncFunction("mediaControl") { action: String -> PhoneControl.media(context(), action); true }
+    AsyncFunction("playMusic") { query: String -> PhoneControl.playSearch(context(), appContext.currentActivity, query); true }.runOnQueue(Queues.MAIN)
+    AsyncFunction("clockAction") { action: String -> PhoneControl.clock(context(), appContext.currentActivity, action); true }.runOnQueue(Queues.MAIN)
+
     // ---------- Lain outside the app (docs/PLAN-3d-widget.md) ----------
 
     /** headless.ts registered its handler: requests from the overlay can be answered. */
     Function("coreAttach") { LainCore.brainReady = true; true }
 
-    Function("coreReply") { id: String, answer: String, pending: String?, ran: List<String>? ->
-      LainCore.reply(id, answer, pending, ran ?: emptyList()); true
+    Function("coreReply") { id: String, answer: String, pending: String?, ran: List<String>?, spoken: Boolean? ->
+      LainCore.reply(id, answer, pending, ran ?: emptyList(), spoken == true); true
     }
 
     /** The app's status (LainProvider), so the overlay, wallpaper and widget show the same Lain. */

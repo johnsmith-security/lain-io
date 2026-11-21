@@ -19,6 +19,23 @@ export type Turn = { answer: string; pending?: Pending; ran: string[] };
 const result = (name: string, value: unknown) => `RESULT ${name}: ${JSON.stringify(value).slice(0, 2400)}`;
 const failure = (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) });
 
+/** "I am starting a timer…", "I have muted…": an action claimed without a tool call. */
+const CLAIMS = /\b(i'?m|i am|i have|i'?ve|i will|i'?ll|i'?m going to|let me|okay,? i)\b.{0,30}\b(set|setting|start|starting|started|turn|turning|turned|switch|switching|call|calling|called|initiat\w*|play|playing|mut\w*|remind\w*|remember\w*|forg[eo]t\w*|open\w*|add\w*|snooz\w*|skip\w*|dial\w*|text\w*|send\w*|post\w*|creat\w*|schedul\w*|launch\w*|navigat\w*)\b/i;
+const NUDGE = '[You did not call a tool. If the user asked you to do one of the listed things, reply now with ONLY the CALL line. Otherwise give your answer again.]';
+
+/**
+ * The model's first reply to a message. When tools were offered and it claims an action instead of
+ * calling one ("I am starting a timer"), it is asked once more for the CALL line. Shared with eval.ts.
+ */
+export async function firstReply(generate: Generate, input: string, offered: string[], known: Set<string>): Promise<string> {
+  const reply = await generate(input);
+  if (!offered.length || parseToolCall(reply, known)) return reply;
+  const said = input.split('\n').pop()!.trim().toLowerCase();
+  const echoed = reply.trim().toLowerCase().startsWith(said.slice(0, Math.max(4, said.length - 2)));
+  if (!CLAIMS.test(reply) && !echoed && !/\bRESULT\b/.test(reply)) return reply;
+  return generate(NUDGE);
+}
+
 async function follow(generate: Generate, first: string, env: ToolEnv, tools: Toolbox, ran: string[]): Promise<Turn> {
   const names = new Set(tools.keys());
   let reply = first;
@@ -44,9 +61,9 @@ async function follow(generate: Generate, first: string, env: ToolEnv, tools: To
   return { answer: answer || (ran.length ? 'Done.' : '…'), ran };
 }
 
-/** One user message through the model and any tools it asks for. */
-export async function runTurn(generate: Generate, input: string, env: ToolEnv, tools: Toolbox): Promise<Turn> {
-  return follow(generate, await generate(input), env, tools, []);
+/** One user message through the model and any tools it asks for. `offered`: the tools listed with it. */
+export async function runTurn(generate: Generate, input: string, env: ToolEnv, tools: Toolbox, offered: string[] = []): Promise<Turn> {
+  return follow(generate, await firstReply(generate, input, offered, new Set(tools.keys())), env, tools, []);
 }
 
 /** The user answered the question in `pending`: run the action (or don't) and let the model reply. */

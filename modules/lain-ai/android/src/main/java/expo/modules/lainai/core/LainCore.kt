@@ -65,7 +65,7 @@ data class CoreState(
 )
 
 /** A reply from the JS brain to a request made outside the app. */
-data class CoreReply(val answer: String, val pending: String?, val ran: List<String>)
+data class CoreReply(val answer: String, val pending: String?, val ran: List<String>, val spoken: Boolean = false)
 
 /**
  * Lain's model, voice and microphone, for the whole process (docs/PLAN-3d-widget.md, phase 2).
@@ -115,6 +115,13 @@ object LainCore {
         if (open != null && at != null && step != null) AvatarFeed.mouth.push(at, step, open, shape)
       }
       "onSpeechDone" -> AvatarFeed.mouth.clear()
+      "onSpeechState" -> {
+        // Talking over her: the microphone listens while she speaks, in a conversation.
+        if (body["state"] == "speaking" && interruptible) main.post { bargeIn.start() }
+        else if (body["state"] != "speaking") main.post { bargeIn.stop() }
+      }
+    }
+    when (name) {
       "onSpeechState" -> AvatarFeed.activity = when (body["state"]) {
         "listening" -> AvatarActivity.LISTENING
         "processing" -> AvatarActivity.LISTENING
@@ -123,6 +130,24 @@ object LainCore {
       }
     }
     listeners.forEach { runCatching { it.onEvent(name, body, owner) }.onFailure { e -> Log.w(TAG, "listener failed on $name", e) } }
+  }
+
+  /**
+   * True while someone is in a spoken conversation with her (the panel is open, or the Lain tab is
+   * in voice mode): then she can be interrupted by voice while she speaks.
+   */
+  @Volatile var interruptible = false
+    set(value) { field = value; if (!value) main.post { bargeIn.stop() } }
+
+  private val bargeIn by lazy {
+    BargeIn(app) {
+      main.post {
+        if (!interruptible) return@post
+        Log.i(TAG, "interrupted by voice")
+        stopSpeaking()
+        emit("onBargeIn", emptyMap())
+      }
+    }
   }
 
   /** The app reports its own status (LainProvider), so every avatar shows the same thing. */
@@ -237,6 +262,86 @@ object LainCore {
         answer.toString().trim()
       }
     }.also { scheduleUnload() }
+  }
+
+  /** A reply, and whether it was already spoken while it was being written. */
+  data class Generated(val text: String, val spoken: Boolean)
+
+  private val TOOL_START = Regex("""^\s*(CALL\b|\{|```|\[|[a-z_]{2,30}\s*[({]|print\()""", RegexOption.IGNORE_CASE)
+  private val SENTENCE_END = Regex("""[.!?…]+[\"'”’)]*(?=\s)|\n+""")
+
+  /**
+   * Like [generate], but when the reply is plain talk (not a tool call) she starts speaking at the
+   * end of its first sentence instead of after the whole reply. A reply that looks like a tool call
+   * stays silent; so does the rest of a reply once tool syntax shows up in it.
+   */
+  suspend fun generateStream(prompt: String, speak: Boolean): Generated {
+    Log.i(TAG, "generate (streaming): ${prompt.length} chars, loaded=$isLoaded")
+    cancelUnload()
+    if (!ensureLoaded()) throw IllegalStateException("Load the Lain model before sending a message.")
+    val full = StringBuilder()
+    var mode = if (speak) 0 else -1 // 0 undecided, 1 speaking, -1 silent
+    var sink: Sink? = null
+    var said = 0 // characters of [full] already handed to the voice
+    fun feed(final: Boolean) {
+      if (mode == 0) {
+        val head = full.toString().trimStart()
+        if (TOOL_START.containsMatchIn(head)) mode = -1
+        else if (head.length >= 12 || (final && head.isNotEmpty())) { mode = 1; sink = withMainSink() }
+      }
+      if (mode != 1) return
+      while (true) {
+        val rest = full.substring(said)
+        val end = SENTENCE_END.find(rest)
+        val cut = when {
+          end != null -> end.range.last + 1
+          final -> rest.length
+          else -> return
+        }
+        val sentence = rest.substring(0, cut)
+        said += cut
+        if (sentence.contains("CALL") || sentence.contains('{')) { mode = -1; return }
+        if (sentence.isNotBlank()) {
+          sink?.append(speakableText(sentence.trim()))
+          emit("onReplyText", mapOf("text" to full.substring(0, said).trim()))
+        }
+        if (final && said >= full.length) return
+      }
+    }
+    val text = try {
+      model.withLock {
+        withContext(Dispatchers.IO) {
+          val active = conversation ?: throw IllegalStateException("Load the Lain model before sending a message.")
+          active.sendMessageAsync(prompt).collect { message -> full.append(message.toString()); feed(false) }
+          feed(true)
+          full.toString().trim()
+        }
+      }
+    } finally {
+      sink?.let { s -> main.post { s.finish() } }
+      scheduleUnload()
+    }
+    return Generated(text, sink != null && mode != 0)
+  }
+
+  /** Where streamed sentences go: her neural voice sentence by sentence, or the phone's voice at the end. */
+  private interface Sink { fun append(sentence: String); fun finish() }
+
+  private fun withMainSink(): Sink {
+    val neural = LainVoice.isInstalled(voiceDir())
+    AvatarFeed.driven = neural
+    if (neural) {
+      val stream = voice().Stream(wired = voiceEffect() == "wired")
+      return object : Sink {
+        override fun append(sentence: String) = stream.append(sentence)
+        override fun finish() = stream.finish()
+      }
+    }
+    return object : Sink {
+      private val text = StringBuilder()
+      override fun append(sentence: String) { synchronized(text) { text.append(sentence).append(' ') } }
+      override fun finish() = speak(synchronized(text) { text.toString() })
+    }
   }
 
   /** A fresh conversation on the loaded engine with a new system prompt. Cheap: the weights stay. */
@@ -436,23 +541,34 @@ object LainCore {
   }
 
   /** From JS: the answer to request [id]. */
-  fun reply(id: String, answer: String, pending: String?, ran: List<String>) {
+  fun reply(id: String, answer: String, pending: String?, ran: List<String>, spoken: Boolean = false) {
     Log.i(TAG, "reply for $id: known=${waiting.containsKey(id)}")
-    waiting[id]?.complete(CoreReply(answer, pending, ran))
+    waiting[id]?.complete(CoreReply(answer, pending, ran, spoken))
   }
 
   /**
    * Hands the request to JS as a headless task (headless.ts, "LainAsk"). Without a screen, React
    * Native pauses JS timers, and the database waits on timers; a running headless task keeps them going.
    */
-  private suspend fun runTask(id: String, text: String, locked: Boolean) = withContext(Dispatchers.Main) {
+  private suspend fun runTask(id: String, text: String, locked: Boolean) =
+    startTask("LainAsk", mapOf("id" to id, "text" to text, "locked" to locked), 180_000)
+
+  private suspend fun startTask(name: String, values: Map<String, Any>, timeoutMs: Long) = withContext(Dispatchers.Main) {
     val host = (app as? com.facebook.react.ReactApplication)?.reactHost ?: error("No React host")
     val context = withTimeout(30_000) { var c = host.currentReactContext; while (c == null) { delay(100); c = host.currentReactContext }; c }
     val data = com.facebook.react.bridge.Arguments.createMap().apply {
-      putString("id", id); putString("text", text); putBoolean("locked", locked)
+      for ((k, v) in values) when (v) { is String -> putString(k, v); is Boolean -> putBoolean(k, v); is Number -> putDouble(k, v.toDouble()) }
     }
     com.facebook.react.jstasks.HeadlessJsTaskContext.getInstance(context)
-      .startTask(com.facebook.react.jstasks.HeadlessJsTaskConfig("LainAsk", data, 180_000, true))
+      .startTask(com.facebook.react.jstasks.HeadlessJsTaskConfig(name, data, timeoutMs, true))
+  }
+
+  /** Developer measurement of tool choice (eval.ts); results go to the log. */
+  suspend fun runEval(mode: String) {
+    wakeBrain()
+    withTimeout(30_000) { while (!brainReady) delay(100) }
+    if (!ensureLoaded()) error("no model to evaluate")
+    startTask("LainEval", mapOf("mode" to mode), 30 * 60_000L)
   }
 
   /** Starts React Native without an activity, so its JS (and the brain) runs. */

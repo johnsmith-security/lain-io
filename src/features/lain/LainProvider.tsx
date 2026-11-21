@@ -4,7 +4,7 @@
 // user's Gun graph (encrypted, ~pub/lain/chats/main, persisted on the device with
 // radisk), so it survives restarts.
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { Alert, Linking, PermissionsAndroid, TextInput } from 'react-native';
+import { Alert, AppState, Linking, PermissionsAndroid, TextInput } from 'react-native';
 
 type TextInputHandle = ComponentRef<typeof TextInput>;
 import { LAIN_VOICE_URL, LainAi, isInstalled, resolveModel, type LainModel, type VoiceEffect } from '../../../modules/lain-ai/src';
@@ -119,13 +119,22 @@ export function LainProvider({ children }: { children: React.ReactNode }) {
 
   const toolEnv = (): ToolEnv => ({ db: getDb(), settings: settingsRef.current, now: Date.now() });
 
-  const send = useCallback(async (text: string, keepKeyboard = false) => {
+  // Voice conversation: after she answers something you said, she listens again, until you go
+  // quiet; while she speaks you can talk over her (native barge-in).
+  const voiceMode = useRef(false);
+  const setVoiceMode = useCallback((on: boolean) => {
+    voiceMode.current = on;
+    LainAi?.setInterruptible?.(on);
+  }, []);
+
+  const send = useCallback(async (text: string, keepKeyboard = false, spoken = false) => {
     const prompt = text.trim();
     if (!prompt || !LainAi || !['ready', 'listening', 'processing'].includes(statusRef.current)) return;
     if (keepKeyboard) {
       keyboard.setVisible(true);
       requestAnimationFrame(() => composerRef.current?.focus());
     }
+    setVoiceMode(spoken);
     remember('you', prompt);
     setDraft('');
     setError('');
@@ -133,13 +142,16 @@ export function LainProvider({ children }: { children: React.ReactNode }) {
     try {
       const turn = await converse(prompt, { env: toolEnv(), systemPrompt });
       remember('lain', turn.answer);
-      setStatus('speaking');
-      await LainAi.speak(turn.answer);
+      // Streamed replies were spoken while they were written; the voice reports its own state.
+      if (!turn.spoken) {
+        setStatus('speaking');
+        await LainAi.speak(turn.answer);
+      }
     } catch (failure) {
       setError(errorMessage(failure, 'Lain could not answer right now.').slice(0, 180));
       setStatus('error');
     }
-  }, [keyboard, setStatus, remember, systemPrompt]);
+  }, [keyboard, setStatus, remember, systemPrompt, setVoiceMode]);
 
   const answerPending = useCallback((approved: boolean) => send(approved ? 'Yes, do it.' : 'No, cancel that.'), [send]);
 
@@ -152,8 +164,14 @@ export function LainProvider({ children }: { children: React.ReactNode }) {
       LainAi.addListener('onVoiceDownloadProgress', ({ downloadedBytes, totalBytes }) => {
         setVoiceProgress(totalBytes > 0 ? Math.min(100, Math.floor((downloadedBytes / totalBytes) * 100)) : 0);
       }),
-      LainAi.addListener('onSpeechResult', ({ text }) => { if (text?.trim()) { setStatus('ready'); void send(text); } }),
+      LainAi.addListener('onSpeechResult', ({ text }) => {
+        if (text?.trim()) { setStatus('ready'); void send(text, false, true); }
+        else setVoiceMode(false);
+      }),
       LainAi.addListener('onSpeechError', ({ message }) => {
+        // Nothing was said: the conversation is over, quietly.
+        if (!message) { setVoiceMode(false); return; }
+        setVoiceMode(false);
         setError(message || 'Speech recognition stopped.');
         // Damaged voice files are removed natively; offer the download again.
         if (LainAi?.getVoiceStatus && !LainAi.getVoiceStatus().installed) setVoice('missing');
@@ -165,10 +183,26 @@ export function LainProvider({ children }: { children: React.ReactNode }) {
         } else if (state === 'listening' || state === 'processing' || state === 'speaking') setStatus(state);
       }),
       LainAi.addListener('onVoiceMouth', ({ at, step, open, shape }) => { mouth.push(at, step, open, shape); }),
-      LainAi.addListener('onSpeechDone', () => { mouth.clear(); setStatus('ready'); }),
+      LainAi.addListener('onSpeechDone', () => {
+        mouth.clear();
+        setStatus('ready');
+        if (voiceMode.current) setTimeout(() => { if (voiceMode.current && statusRef.current === 'ready') void LainAi?.startListening().catch(() => setVoiceMode(false)); }, 250);
+      }),
+      // You talked over her: she stopped; listen to you.
+      LainAi.addListener('onBargeIn', () => {
+        if (!voiceMode.current) return;
+        setStatus('ready');
+        void LainAi?.startListening().catch(() => setVoiceMode(false));
+      }),
     ];
     return () => subs.forEach((sub) => sub.remove());
-  }, [send, setStatus, mouth]);
+  }, [send, setStatus, mouth, setVoiceMode]);
+
+  // Leaving the app ends a voice conversation (the microphone isn't used in the background).
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => { if (state !== 'active' && voiceMode.current) setVoiceMode(false); });
+    return () => sub.remove();
+  }, [setVoiceMode]);
 
   const preparing = useRef(false);
   /** Download (first time) and load the model. `quiet` skips the "connected" popup, for auto-load at launch. */
@@ -225,8 +259,8 @@ export function LainProvider({ children }: { children: React.ReactNode }) {
 
   const toggleListening = useCallback(async () => {
     if (!LainAi) return;
-    if (statusRef.current === 'listening') { await LainAi.stopListening(); return; }
-    if (statusRef.current === 'speaking') { await LainAi.stopSpeaking?.(); return; }
+    if (statusRef.current === 'listening') { setVoiceMode(false); await LainAi.stopListening(); return; }
+    if (statusRef.current === 'speaking') { setVoiceMode(false); await LainAi.stopSpeaking?.(); return; }
     if (statusRef.current !== 'ready') return;
     const permission = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
     if (permission !== PermissionsAndroid.RESULTS.GRANTED) {
@@ -239,7 +273,7 @@ export function LainProvider({ children }: { children: React.ReactNode }) {
     } catch (failure) {
       setError(errorMessage(failure, 'On-device speech recognition is unavailable.'));
     }
-  }, []);
+  }, [setVoiceMode]);
 
   const downloadVoice = useCallback(async () => {
     if (!LainAi || voice === 'ready') return;

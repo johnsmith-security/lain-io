@@ -56,7 +56,11 @@ type LainAiNative = {
   /** headless.ts is ready for requests from the assistant panel. */
   coreAttach?(): boolean;
   /** The answer to an onCoreRequest. */
-  coreReply?(id: string, answer: string, pending: string | null, ran: string[]): boolean;
+  coreReply?(id: string, answer: string, pending: string | null, ran: string[], spoken?: boolean): boolean;
+  /** Like generate; with `speak`, a plain-talk reply is spoken sentence by sentence as it's written. */
+  generateStream?(prompt: string, speak: boolean): Promise<{ text: string; spoken: boolean }>;
+  /** A spoken conversation is going on in the Lain tab: she can be interrupted by voice. */
+  setInterruptible?(on: boolean): boolean;
   /** The Lain tab's status, so the panel, wallpaper and widget show the same Lain. */
   setAppActivity?(status: string): boolean;
   /** The chosen model's persona, for requests made while the app isn't running. */
@@ -73,6 +77,23 @@ type LainAiNative = {
   openLiveWallpaper?(): Promise<boolean>;
   /** Asks the launcher to add Lain's widget. False when the launcher can't. */
   pinWidget?(): Promise<boolean>;
+  // ---- Phone controls (PhoneControl.kt; native build from 2026-11-22) ----
+  /** Needs READ_CONTACTS. */
+  findContacts?(query: string): Promise<Array<{ name: string; number: string; type: string }>>;
+  /** Calls directly with CALL_PHONE, else opens the dialer. */
+  placeCall?(number: string): Promise<'calling' | 'dialer'>;
+  composeText?(number: string, body: string): Promise<boolean>;
+  setTorch?(on: boolean): Promise<boolean>;
+  /** Returns the new volume in percent. */
+  setVolume?(stream: string | null, percent: number | null, step: number | null): Promise<number>;
+  /** False when the user hasn't allowed Do Not Disturb access (the setting opens). */
+  setDoNotDisturb?(on: boolean, minutes: number | null): Promise<boolean>;
+  /** The app's name, or null when no installed app matches. */
+  openApp?(name: string): Promise<string | null>;
+  navigate?(destination: string, mode: string | null): Promise<boolean>;
+  mediaControl?(action: string): Promise<boolean>;
+  playMusic?(query: string): Promise<boolean>;
+  clockAction?(action: string): Promise<boolean>;
   /** The native avatar view is in this build. */
   hasAvatarView?(): boolean;
   addListener(event: string, listener: (event: any) => void): EventSubscription;

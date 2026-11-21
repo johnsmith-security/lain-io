@@ -7,7 +7,8 @@ import type { LainDb, Settings } from '../../db/native';
 import { resolvePending, runTurn, type Pending, type Turn } from './assistant/agent';
 import { buildBrief, composeSystemPrompt, memoryFacts, wantsBrief } from './assistant/context';
 import { readApproval } from './assistant/protocol';
-import { TOOLS, type ToolEnv } from './assistant/tools';
+import { pickTools } from './assistant/router';
+import { TOOLS, toolsLine, type ToolEnv } from './assistant/tools';
 import { nowLine } from './assistant/when';
 import { buildDigest, markCaughtUp, wantsCatchUp } from './digest';
 
@@ -19,8 +20,11 @@ type Listener = () => void;
 class Brain {
   /** An action Lain asked to do (post, message), waiting for a yes or no. */
   pending: Pending | null = null;
-  /** Which memory the loaded conversation started with ('' = not known yet, so no reset). */
-  promptKey = '';
+  /**
+   * Which system prompt the loaded conversation started with. 'unknown' (a fresh JS runtime, or a
+   * model loaded earlier) makes the first message start a fresh conversation with the current one.
+   */
+  promptKey = 'unknown';
   private queue: Promise<unknown> = Promise.resolve();
   private listeners = new Set<Listener>();
 
@@ -44,27 +48,58 @@ class Brain {
 
 export const brain = new Brain();
 
+/** Bump when TOOLS_PROMPT or the persona's framing changes. */
+const PROMPT_VERSION = 2;
+
 /** The system prompt for a fresh conversation, and a key that changes when its memory part does. */
 export function systemPromptFor(db: LainDb | null, settings: Settings | null, base: string, recent: Array<{ role: 'you' | 'lain'; text: string }>) {
   const facts = db ? memoryFacts(db, settings?.lainMemory !== false) : [];
   const username = db?.session?.username;
   return {
     prompt: composeSystemPrompt(base, { facts, recent, username }),
-    key: JSON.stringify([username ?? '', facts]),
+    // PROMPT_VERSION: a new system prompt in an app update restarts the conversation once.
+    key: JSON.stringify([PROMPT_VERSION, username ?? '', facts]),
   };
 }
 
 export type Context = {
   env: ToolEnv;
+  /** Speak the reply as it's written (false: the caller speaks it, or nobody does). */
+  speak?: boolean;
   /** Built only when the memory may have changed (see promptKey). */
   systemPrompt: () => { prompt: string; key: string };
 };
 
-const generate = (prompt: string) => LainAi!.generate(prompt);
+/** A turn, plus whether its answer was already spoken while the model wrote it (streaming). */
+export type Reply = Turn & { spoken: boolean };
+
+/**
+ * The model, streaming: a plain-talk reply is spoken sentence by sentence as it's written (tool
+ * calls stay silent). `spokeLast` tells whether the latest reply was spoken that way.
+ */
+function streamingGenerate(speak: boolean) {
+  // silentNext: the next reply isn't spoken as it's written (it may claim an action that a tool
+  // call should do instead; see firstReply). Replies after a RESULT stream normally.
+  const state = { spokeLast: false, silentNext: false };
+  const generate = async (prompt: string) => {
+    if (LainAi?.generateStream) {
+      const silent = state.silentNext;
+      state.silentNext = false;
+      const result = await LainAi.generateStream(prompt, speak && !silent);
+      state.spokeLast = result.spoken;
+      return result.text;
+    }
+    state.spokeLast = false;
+    return LainAi!.generate(prompt);
+  };
+  return { generate, state };
+}
 const QUIET = 'The Wired was quiet while you were away. No new signals… just the hum.';
 
 /** One user message, start to finish. Throws when the model fails. */
-export function converse(text: string, { env, systemPrompt }: Context): Promise<Turn> {
+export function converse(text: string, { env, systemPrompt, speak = true }: Context): Promise<Reply> {
+  const { generate, state } = streamingGenerate(speak);
+  const done = (turn: Turn): Reply => ({ ...turn, spoken: state.spokeLast && !turn.pending });
   return brain.serial(async () => {
     if (!LainAi) throw new Error('Lain needs the Android app.');
     // Waiting on "Post this?": a yes or no answers it; anything else drops it.
@@ -76,7 +111,7 @@ export function converse(text: string, { env, systemPrompt }: Context): Promise<
         brain.setPending(null);
         const turn = await resolvePending(generate, waiting, approved, env, TOOLS);
         brain.setPending(turn.pending ?? null);
-        return turn;
+        return done(turn);
       }
       brain.setPending(null);
       note = `(The user didn't answer your question, so ${waiting.call.tool} did not run.)\n`;
@@ -92,9 +127,11 @@ export function converse(text: string, { env, systemPrompt }: Context): Promise<
 
     const asksBrief = wantsBrief(text) && Boolean(env.db.session);
     const asksCatchUp = !asksBrief && wantsCatchUp(text);
-    if ((asksBrief || asksCatchUp) && env.locked) return { answer: 'Unlock your phone first, then ask me again.', ran: [] };
+    if ((asksBrief || asksCatchUp) && env.locked) return { answer: 'Unlock your phone first, then ask me again.', ran: [], spoken: false };
 
-    let modelPrompt = `${nowLine()}\n${note}${text}`;
+    // Only the tools this message points to (router.ts): a 2B model picks well from a few.
+    const offered = pickTools(text);
+    let modelPrompt = `${toolsLine(offered)}\n${note}${text}`;
     let caughtUpAt = 0;
     if (asksBrief) {
       caughtUpAt = Date.now();
@@ -105,14 +142,16 @@ export function converse(text: string, { env, systemPrompt }: Context): Promise<
       const digest = await buildDigest();
       if (!digest.prompt) {
         markCaughtUp(env.db, caughtUpAt);
-        return { answer: QUIET, ran: [] };
+        return { answer: QUIET, ran: [], spoken: false };
       }
       modelPrompt = `${nowLine()}\n${digest.prompt}`;
     }
-    const turn = await runTurn(generate, modelPrompt, env, TOOLS);
+    // With tools on offer, the first reply isn't spoken until it's known not to be a claimed action.
+    state.silentNext = offered.length > 0 && !asksBrief && !asksCatchUp;
+    const turn = await runTurn(generate, modelPrompt, env, TOOLS, asksBrief || asksCatchUp ? [] : offered);
     if (!turn.answer) throw new Error('Lain returned an empty response. Try a shorter message.');
     if (caughtUpAt) markCaughtUp(env.db, caughtUpAt);
     brain.setPending(turn.pending ?? null);
-    return turn;
+    return done(turn);
   });
 }

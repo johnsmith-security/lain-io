@@ -9,6 +9,18 @@
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
   <!-- Optional: on time to the minute when the user allows "Alarms & reminders"; otherwise inexact. -->
   <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+  <!-- Phone controls (PhoneControl.kt): "call mum" finds the number (asked for on first use) and calls
+       directly once allowed, otherwise opens the dialer; Do Not Disturb needs the user's OK in settings. -->
+  <uses-permission android:name="android.permission.READ_CONTACTS" />
+  <uses-permission android:name="android.permission.CALL_PHONE" />
+  <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+  <!-- "Open Spotify": the installed apps Lain may open. -->
+  <queries>
+    <intent>
+      <action android:name="android.intent.action.MAIN" />
+      <category android:name="android.intent.category.LAUNCHER" />
+    </intent>
+  </queries>
   <!-- The live wallpaper needs this feature; phones without it simply don't offer the wallpaper. -->
   <uses-feature android:name="android.software.live_wallpaper" android:required="false" />
 

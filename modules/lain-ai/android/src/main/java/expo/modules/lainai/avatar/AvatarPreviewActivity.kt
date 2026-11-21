@@ -33,7 +33,15 @@ class AvatarPreviewActivity : Activity() {
     avatar = AvatarRenderer(this, framing).also { it.attach(surface) }
     // `--es ask "set a timer for 1 minute"`: sends it through the panel's path (LainCore.ask), for testing.
     val ask = intent.getStringExtra("ask")
-    if (ask != null) {
+    // `--es eval routed|all`: measure tool choice on the real model (src/features/lain/assistant/eval.ts).
+    val eval = intent.getStringExtra("eval")
+    if (eval != null) {
+      expo.modules.lainai.core.LainCore.init(this)
+      kotlinx.coroutines.MainScope().launch {
+        runCatching { expo.modules.lainai.core.LainCore.runEval(eval) }.onFailure { android.util.Log.w("LainPreview", "eval failed", it) }
+      }
+      handler.post(cycle)
+    } else if (ask != null) {
       expo.modules.lainai.core.LainCore.init(this)
       kotlinx.coroutines.MainScope().launch {
         val reply = runCatching { expo.modules.lainai.core.LainCore.ask(ask, locked = false) }

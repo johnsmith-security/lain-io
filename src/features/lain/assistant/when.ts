@@ -5,9 +5,15 @@
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /** What the model is told the time is, at the top of every message. */
-export function nowLine(now = new Date()): string {
+/** "Saturday, November 21, 2026, 09:30" */
+export function nowText(now = new Date()): string {
   const day = now.toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-  return `[Now: ${day}, ${pad(now.getHours())}:${pad(now.getMinutes())}]`;
+  return `${day}, ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
+
+/** The time line for prompts without tools (brief, catch-up); she's told not to read it out. */
+export function nowLine(now = new Date()): string {
+  return `[Context, not to be read out. Now: ${nowText(now)}.]`;
 }
 
 /** "18:05" */

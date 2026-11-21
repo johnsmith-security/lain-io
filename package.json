@@ -9,6 +9,7 @@
     "ios": "expo run:ios",
     "web": "expo start --web",
     "test:db": "tsx tests/db.e2e.ts",
+    "test:assistant": "tsx tests/assistant.test.ts",
     "relay": "node relay/server.js",
     "bot": "tsx tools/wired-bot.ts",
     "relay:docker": "cd relay && docker compose up --build -d"
