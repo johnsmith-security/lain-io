@@ -86,7 +86,7 @@ internal object Filament {
  * [shiftX]/[shiftY] move her on screen (−1…1, a fraction of the half-width/half-height), so
  * the wallpaper can stand her low and to one side.
  */
-data class Framing(val bust: Boolean = false, val shiftX: Double = 0.0, val shiftY: Double = 0.0, val zoom: Double = 1.0)
+data class Framing(val bust: Boolean = false, val shiftX: Double = 0.0, val shiftY: Double = 0.0, val zoom: Double = 1.0, val span: Double = 0.24)
 
 /**
  * Lain rendered natively with Filament, posed by the ports of idle.ts and face.ts, driven by
@@ -306,9 +306,9 @@ class AvatarRenderer(private val context: Context, framing: Framing = Framing(),
     val horizontal = 2 * atan(tan(vertical / 2) * aspect)
     val f = framing
     val (targetY, distance) = if (f.bust) {
-      // Head and shoulders: about the top fifth of her, centred a little below her eyes.
-      val frameHeight = fittedHeight * 0.24 / f.zoom
-      val y = headY - fittedHeight * 0.035
+      // From just above her head down [span] of her height (0.24: head and shoulders, 0.45: to the waist).
+      val frameHeight = fittedHeight * f.span / f.zoom
+      val y = headY + fittedHeight * 0.085 - frameHeight / 2
       y to (max((frameHeight / 2) / tan(vertical / 2), (frameHeight * 0.55) / tan(horizontal / 2)) + spinRadius * 0.3)
     } else if (aspect < 0.8) {
       // A tall screen (the wallpaper): fit her height; she only turns a little there.

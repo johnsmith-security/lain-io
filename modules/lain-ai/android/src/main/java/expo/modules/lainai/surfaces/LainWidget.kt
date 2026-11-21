@@ -91,14 +91,15 @@ class LainWidget : AppWidgetProvider() {
       fun picture(name: String) = File(dir, "$name.png").takeIf { it.isFile }?.let { BitmapFactory.decodeFile(it.path) }
       val still = when (activity) { AvatarActivity.LISTENING -> "listening"; AvatarActivity.THINKING -> "thinking"; else -> "idle" }
       picture(still)?.let { views.setImageViewBitmap(R.id.lain_still, it) }
-      val talking = activity == AvatarActivity.SPEAKING && LainSurfaces.hasFrames(context)
+      val hidden = LainSurfaces.panelOpen
+      val talking = !hidden && activity == AvatarActivity.SPEAKING && LainSurfaces.hasFrames(context)
       if (talking) {
         listOf(R.id.lain_talk0, R.id.lain_talk1, R.id.lain_talk2, R.id.lain_talk3).forEachIndexed { i, view ->
           picture(LainSurfaces.TALK[i])?.let { views.setImageViewBitmap(view, it) }
         }
       }
       views.setViewVisibility(R.id.lain_talk, if (talking) View.VISIBLE else View.GONE)
-      views.setViewVisibility(R.id.lain_still, if (talking) View.GONE else View.VISIBLE)
+      views.setViewVisibility(R.id.lain_still, if (talking || hidden) View.GONE else View.VISIBLE)
 
       if (wide) {
         views.setTextColor(R.id.lain_reply, hexColor(look.ink))

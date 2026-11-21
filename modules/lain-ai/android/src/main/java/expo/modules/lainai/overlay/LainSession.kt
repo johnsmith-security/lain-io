@@ -107,7 +107,7 @@ class LainSession(context: Context) : VoiceInteractionSession(context) {
     status = label(10f, look.cyan, bold = true).apply { letterSpacing = 0.18f; text = "LAIN" }
     stage.addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dpi(18f), dpi(14f), 0, 0) })
     panel.addView(stage, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-    avatar = AvatarRenderer(context, Framing(bust = true, shiftY = -0.05), look = look).also { it.attach(texture) }
+    avatar = AvatarRenderer(context, Framing(bust = true, span = 0.46), look = look).also { it.attach(texture) }
 
     heard = label(12f, look.muted).apply { setTypeface(typeface, Typeface.ITALIC); maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
     reply = label(15f, look.ink).apply { maxLines = 5; ellipsize = TextUtils.TruncateAt.END; setLineSpacing(0f, 1.15f) }
@@ -169,6 +169,8 @@ class LainSession(context: Context) : VoiceInteractionSession(context) {
   override fun onShow(args: Bundle?, showFlags: Int) {
     super.onShow(args, showFlags)
     visible = true
+    // One Lain on screen: the widget's picture steps aside while the panel is open.
+    expo.modules.lainai.surfaces.LainSurfaces.setPanelOpen(context, true)
     if (!scope.isActiveScope()) scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     LainCore.init(context)
     LainCore.addListener(events)
@@ -184,6 +186,7 @@ class LainSession(context: Context) : VoiceInteractionSession(context) {
 
   override fun onHide() {
     visible = false
+    expo.modules.lainai.surfaces.LainSurfaces.setPanelOpen(context, false)
     LainCore.removeListener(events)
     LainCore.cancelListening()
     // A reply still being spoken finishes; the panel just isn't on screen.

@@ -47,6 +47,16 @@ object LainSurfaces {
 
   fun onChange(listener: () -> Unit): () -> Unit { changes += listener; return { changes -= listener } }
 
+  /** True while the assistant panel is on screen: the widget and wallpaper hide their Lain. */
+  @Volatile var panelOpen = false
+    private set
+  fun setPanelOpen(context: Context, open: Boolean) {
+    if (panelOpen == open) return
+    panelOpen = open
+    changes.forEach { it() }
+    LainWidget.requestUpdate(context.applicationContext)
+  }
+
   /** The theme changed in the app: repaint the wallpaper and the widget's pictures. */
   fun lookChanged(context: Context) {
     changes.forEach { it() }
@@ -105,7 +115,7 @@ object LainSurfaces {
   }
 
   /** Versioned: bump when the renderer or framing changes, so old pictures are redrawn. */
-  fun framesDir(context: Context) = File(context.filesDir, "lain_widget_v2")
+  fun framesDir(context: Context) = File(context.filesDir, "lain_widget_v3")
   fun hasFrames(context: Context) = (STILLS + TALK).all { File(framesDir(context), "$it.png").isFile }
 
   private var rendering = false
@@ -117,7 +127,7 @@ object LainSurfaces {
       if (rendering) return@post
       rendering = true
       val renderer = try {
-        AvatarRenderer(app, Framing(bust = true, shiftY = -0.04, zoom = 0.95), transparent = true)
+        AvatarRenderer(app, Framing(bust = true, span = 0.4), transparent = true)
       } catch (error: Throwable) {
         Log.w(TAG, "widget pictures: renderer failed", error)
         rendering = false

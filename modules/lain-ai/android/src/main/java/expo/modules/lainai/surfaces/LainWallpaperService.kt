@@ -61,6 +61,8 @@ class LainWallpaperService : WallpaperService() {
     }
 
     private fun refresh() {
+      // One Lain on screen: pause here while the assistant panel shows her.
+      if (LainSurfaces.panelOpen) avatar?.pause() else if (isVisible) avatar?.resume()
       avatar?.look = nightLook()
       avatar?.framing = LainSurfaces.wallpaperFraming(applicationContext)
     }

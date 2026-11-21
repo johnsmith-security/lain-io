@@ -239,9 +239,13 @@ class LainBootReceiver : BroadcastReceiver() {
       // After an update the widget's pictures may be from an older renderer: redraw them.
       expo.modules.lainai.core.LainCore.init(context)
       val surfaces = expo.modules.lainai.surfaces.LainSurfaces
-      if (surfaces.widgetIds(context).isNotEmpty() && !surfaces.hasFrames(context)) {
+      if (surfaces.widgetIds(context).isNotEmpty()) {
+        // Refresh the widget (its buttons point into the updated app) and redraw her if needed.
         val done = goAsync()
-        surfaces.renderWidgetFrames(context) { done.finish() }
+        if (surfaces.hasFrames(context)) {
+          expo.modules.lainai.surfaces.LainWidget.requestUpdate(context.applicationContext)
+          android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ done.finish() }, 1500)
+        } else surfaces.renderWidgetFrames(context) { done.finish() }
       }
     }
   }
