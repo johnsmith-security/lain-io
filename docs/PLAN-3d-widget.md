@@ -1,6 +1,10 @@
 # Lain outside the app: overlay, live wallpaper and widget
 
-Status: **plan** (2026-11-21). Nothing is built yet. This is step 4 of [PLAN-assistant.md](PLAN-assistant.md), the VoiceInteractionService, plus her 3D model on the home screen.
+Status: **built** (2026-11-21), installed on the test Pixel, being tested. Phases 0–6 are done.
+Deviations found while building:
+- Filament allows 256 bones per skin and the rig has 259, so `scripts/native-glb.mjs` writes `assets/avatar/lain-native.glb` with the 182 joints that carry weight (nodes unchanged, so the parity test still applies).
+- Over the lock screen, private or acting tools refuse with "unlock first" rather than calling `requestDismissKeyguard`.
+- The parity test passes with a worst difference of 3.7e-7. This is step 4 of [PLAN-assistant.md](PLAN-assistant.md), the VoiceInteractionService, plus her 3D model on the home screen.
 
 ## Goal
 
