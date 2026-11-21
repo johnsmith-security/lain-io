@@ -371,12 +371,12 @@ object LainCore {
           emit("onSpeechState", mapOf("state" to "idle"), owner)
         }
         override fun onResults(results: Bundle?) {
-          val transcript = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+          val transcript = LainName.fix(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty())
           emit("onSpeechResult", mapOf("text" to transcript), owner)
           emit("onSpeechState", mapOf("state" to "idle"), owner)
         }
         override fun onPartialResults(partialResults: Bundle?) {
-          val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+          val partial = LainName.fix(partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty())
           if (partial.isNotBlank()) emit("onSpeechPartial", mapOf("text" to partial), owner)
         }
         override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -386,6 +386,8 @@ object LainCore {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
         putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, owner == Owner.OVERLAY)
+        // Hear "Lain", not "Lane" or "Elaine" (Android 13+; LainName.fix catches the rest).
+        if (Build.VERSION.SDK_INT >= 33) putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, LainName.BIASING)
       })
     }
   }

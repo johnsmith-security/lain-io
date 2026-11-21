@@ -234,7 +234,8 @@ export const TOOLS_PROMPT = [
   'CALL {"tool": "<name>", "args": {...}}',
   'Then stop. A RESULT line comes back; answer from it in one or two short sentences and say plainly what was done, with exact times and names. '
     + 'Never say you did something without a RESULT. If something needed is missing (what time? what text? to whom?), ask instead of guessing. '
-    + 'Times are the user\'s local time; the current time is at the top of each message. For anything else, just talk.',
+    + 'Times are the user\'s local time; the current time is at the top of each message. For anything else, just talk. '
+    + 'Messages are often spoken: if your name comes through as Lane or Elaine, they mean you, Lain.',
   'Tools:',
   ...TOOL_LIST.map((t) => `- ${t.name} ${t.usage}`),
   'Example: "wake me at 7" → CALL {"tool": "set_alarm", "args": {"time": "07:00"}}',
