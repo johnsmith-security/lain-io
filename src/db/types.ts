@@ -101,6 +101,8 @@ export type Settings = {
   relays: string[];
   /** Lain uses "What Lain knows" in her replies, and may save things you ask her to remember. */
   lainMemory?: boolean;
+  /** Android: draw Lain with the native renderer (as outside the app) or Three.js. */
+  lainRenderer?: 'native' | 'three';
   /** Daily morning brief notification at this local time ('07:30'), or '' for off. */
   morningBrief?: string;
   updatedAt: number;

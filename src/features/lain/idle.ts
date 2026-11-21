@@ -10,6 +10,7 @@
 //   Z roll : + raises her left arm (.L), lowers her right arm (.R)
 // The MMD rig's bone axes are rotated, so each bone converts these into its parent's frame.
 import * as THREE from 'three';
+import RIG from '../../../assets/avatar/rig.json';
 
 export type IdleState = 'idle' | 'listening' | 'thinking' | 'speaking' | 'error';
 
@@ -35,7 +36,6 @@ function bone(model: THREE.Object3D, name: string): Bone | null {
 }
 
 const TAU = Math.PI * 2;
-const rand = (lo: number, hi: number) => lo + Math.random() * (hi - lo);
 /** Frame-rate independent approach toward a target at `rate` per second. */
 const ease = (current: number, target: number, rate: number, dt: number) => current + (target - current) * (1 - Math.exp(-rate * dt));
 
@@ -48,22 +48,25 @@ const swell = (p: number) => Math.sin(Math.PI * p) ** 2;                 // smoo
 const shake = (p: number) => Math.sin(p * Math.PI * 4) * Math.sin(Math.PI * p);  // two small side-to-side swings
 
 // Angles are radians in model space (see top): headPitch + looks down, lean + tips toward the viewer,
-// lid + lowers the upper eyelids (− opens them a touch wider).
-const REACTIONS = {
-  notice: { pose: { headPitch: -0.03, lean: 0.025, lid: -0.07 }, duration: 0.9 },          // you start talking
-  mmhm: { pose: { headPitch: 0.045 }, duration: 0.55 },                                   // small listening nod
-  gotIt: { pose: { headPitch: 0.07, lid: 0.12 }, duration: 0.6 },                         // before she thinks
-  breathIn: { pose: { breath: 1, headPitch: -0.02, lid: -0.04 }, duration: 0.7 },          // about to answer
-  closing: { pose: { headPitch: 0.06, lid: 0.25, breath: -0.8, lean: -0.01 }, duration: 1.3 }, // reply finished
-  unsure: { pose: { headYaw: 0.035, headPitch: 0.04 }, duration: 0.9, shape: shake },      // something failed
-} satisfies Record<string, Reaction>;
+// lid + lowers the upper eyelids (− opens them a touch wider). The numbers live in rig.json, shared
+// with the native renderer:
+//   notice: you start talking · mmhm: small listening nod · gotIt: before she thinks
+//   breathIn: about to answer · closing: reply finished · unsure: something failed
+const SHAPES: Record<string, (p: number) => number> = { shake };
+type ReactionName = keyof typeof RIG.reactions;
+const REACTIONS = Object.fromEntries(
+  (Object.entries(RIG.reactions) as Array<[ReactionName, { pose: Pose; duration: number; shape?: string }]>)
+    .map(([name, r]) => [name, { pose: r.pose, duration: r.duration, shape: r.shape ? SHAPES[r.shape] : undefined }]),
+) as Record<ReactionName, Reaction>;
 
-const BLINK_CLOSED = 0.55;        // eyelid angle that meets the lower lid
-const ARM_REST = 0.2;             // lowers the arms from the export pose (20° out) to hang by her sides
-const WRIST_REST = 0.3;           // turns the hands in to follow the forearm
-const ELBOW_REST = -0.12;         // a slight, relaxed bend
+const BLINK_CLOSED = RIG.idle.blinkClosed;  // eyelid angle that meets the lower lid
+const ARM_REST = RIG.idle.armRest;          // lowers the arms from the export pose (20° out) to hang by her sides
+const WRIST_REST = RIG.idle.wristRest;      // turns the hands in to follow the forearm
+const ELBOW_REST = RIG.idle.elbowRest;      // a slight, relaxed bend
 
-export function createIdle(model: THREE.Object3D) {
+/** `random` is Math.random in the app; the parity test (tests/avatar-golden.ts) passes a seeded one. */
+export function createIdle(model: THREE.Object3D, random: () => number = Math.random) {
+  const rand = (lo: number, hi: number) => lo + random() * (hi - lo);
   const spine = bone(model, '上半身');
   const chest = bone(model, '上半身2');
   const neck = bone(model, '首');
@@ -82,7 +85,7 @@ export function createIdle(model: THREE.Object3D) {
   const look = { headYaw: 0, headPitch: 0, eyeYaw: 0, eyePitch: 0 };
   const tilt = { roll: 0 };
   const blink = { startAt: rand(1, 3), double: false };
-  const thinkSide = Math.random() < 0.5 ? -1 : 1;
+  const thinkSide = random() < 0.5 ? -1 : 1;
   let last = -1;
   let previous: IdleState = 'idle';
   const playing: Playing[] = [];
@@ -129,7 +132,7 @@ export function createIdle(model: THREE.Object3D) {
   function pickGaze(t: number, state: IdleState) {
     if (state === 'listening' || state === 'speaking') {
       // Mostly at you, with a brief look away now and then.
-      const away = Math.random() < (state === 'speaking' ? 0.3 : 0.15);
+      const away = random() < (state === 'speaking' ? 0.3 : 0.15);
       gaze.yaw = away ? rand(-0.18, 0.18) : rand(-0.03, 0.03);
       gaze.pitch = away ? rand(-0.03, 0.06) : rand(-0.02, 0.02);
       gaze.nextAt = t + (away ? rand(0.8, 1.6) : rand(2, 4));
@@ -139,13 +142,13 @@ export function createIdle(model: THREE.Object3D) {
       gaze.nextAt = t + rand(1.5, 3);
     } else {
       // Idle: at you about half the time, otherwise around the room.
-      const atYou = Math.random() < 0.45;
+      const atYou = random() < 0.45;
       gaze.yaw = atYou ? rand(-0.04, 0.04) : rand(-0.38, 0.38);
       gaze.pitch = atYou ? rand(-0.02, 0.02) : rand(-0.05, 0.1);
       gaze.nextAt = t + rand(1.8, 5.5);
     }
     // People often blink when their eyes jump.
-    if (Math.random() < 0.35 && t > blink.startAt + 0.4) { blink.startAt = t + 0.02; blink.double = false; }
+    if (random() < 0.35 && t > blink.startAt + 0.4) { blink.startAt = t + 0.02; blink.double = false; }
   }
 
   /** Eyelid closure 0–1 for a blink that started `s` seconds ago (fast close, slower open). */
@@ -198,7 +201,7 @@ export function createIdle(model: THREE.Object3D) {
       if (blink.double) closed = Math.max(closed, lidAt(t - blink.startAt - 0.24));
       if (t > blink.startAt + (blink.double ? 0.5 : 0.25)) {
         blink.startAt = Math.max(blink.startAt, t + (state === 'thinking' ? rand(3.5, 7) : rand(2, 6)));
-        blink.double = Math.random() < 0.15;
+        blink.double = random() < 0.15;
       }
       // Eyelids follow the eyes a little when she looks down.
       // Thinking narrows her eyes a little; reactions widen or soften them.

@@ -13,13 +13,11 @@ import { useNavigation } from '../../app/navigation';
 import { getDb, newId, type Settings } from '../../db/native';
 import { useLainChat, useLainReminders, useSession, useSettings } from '../../db/hooks';
 import { errorMessage } from '../../lib/alerts';
-import { resolvePending, runTurn, type Pending, type Turn } from './assistant/agent';
-import { buildBrief, composeSystemPrompt, memoryFacts, wantsBrief } from './assistant/context';
+import type { Pending } from './assistant/agent';
 import { REMINDER_KEEP_MS, syncBrief, syncReminders } from './assistant/notices';
-import { readApproval } from './assistant/protocol';
-import { TOOLS, type ToolEnv } from './assistant/tools';
-import { nowLine } from './assistant/when';
-import { buildDigest, markCaughtUp, wantsCatchUp } from './digest';
+import type { ToolEnv } from './assistant/tools';
+import { brain, CHAT_ID, converse, systemPromptFor } from './brain';
+import { THEMES, isThemeId } from '../../theme/themes';
 import { useModels } from './modelCatalog';
 import { MouthTrack } from './mouth';
 
@@ -65,9 +63,6 @@ export const ACTIVE_STATUSES: LainStatus[] = ['thinking', 'listening', 'processi
 
 const LainContext = createContext<LainState | null>(null);
 
-/** Lain has one continuous conversation per account. */
-const CHAT_ID = 'main';
-
 export function LainProvider({ children }: { children: React.ReactNode }) {
   const keyboard = useKeyboard();
   const nav = useNavigation();
@@ -111,35 +106,18 @@ export function LainProvider({ children }: { children: React.ReactNode }) {
   const statusRef = useRef(status);
   const setStatus = useCallback((next: LainStatus) => { statusRef.current = next; setStatusState(next); }, []);
 
-  const [pending, setPendingState] = useState<Pending | null>(null);
-  const pendingRef = useRef<Pending | null>(null);
-  const setPending = useCallback((next: Pending | null) => { pendingRef.current = next; setPendingState(next); }, []);
+  // The pending approval lives in the shared brain: the assistant panel can set it too.
+  const [pending, setPending] = useState<Pending | null>(brain.pending);
+  useEffect(() => brain.subscribe(() => setPending(brain.pending)), []);
 
   /** The system prompt for a fresh conversation, and a key that changes when its memory part does. */
   const systemPrompt = useCallback(() => {
     let db: ReturnType<typeof getDb> | null = null;
     try { db = getDb(); } catch { /* not ready */ }
-    const facts = db ? memoryFacts(db, settingsRef.current.lainMemory !== false) : [];
-    const username = db?.session?.username;
-    return {
-      prompt: composeSystemPrompt(modelRef.current.systemPrompt, { facts, recent: messagesRef.current, username }),
-      key: JSON.stringify([modelRef.current.id, username ?? '', facts]),
-    };
+    return systemPromptFor(db, settingsRef.current, modelRef.current.systemPrompt, messagesRef.current);
   }, []);
-  /** Which memory the loaded conversation was started with. */
-  const promptKey = useRef('');
 
   const toolEnv = (): ToolEnv => ({ db: getDb(), settings: settingsRef.current, now: Date.now() });
-
-  /** Runs one exchange and shows and speaks the result. */
-  const respond = useCallback(async (work: () => Promise<Turn>, onDone?: () => void) => {
-    const turn = await work();
-    onDone?.();
-    setPending(turn.pending ?? null);
-    remember('lain', turn.answer);
-    setStatus('speaking');
-    await LainAi!.speak(turn.answer);
-  }, [remember, setPending, setStatus]);
 
   const send = useCallback(async (text: string, keepKeyboard = false) => {
     const prompt = text.trim();
@@ -152,54 +130,16 @@ export function LainProvider({ children }: { children: React.ReactNode }) {
     setDraft('');
     setError('');
     setStatus('thinking');
-    const generate = (p: string) => LainAi!.generate(p);
     try {
-      // Waiting on "Post this?": a yes or no answers it; anything else drops it.
-      const waiting = pendingRef.current;
-      let note = '';
-      if (waiting) {
-        const approved = readApproval(prompt);
-        if (approved !== null) { await respond(() => resolvePending(generate, waiting, approved, toolEnv(), TOOLS)); return; }
-        setPending(null);
-        note = `(The user didn't answer your question, so ${waiting.call.tool} did not run.)\n`;
-      } else {
-        // Memory changed since this conversation started: start a fresh one that includes it
-        // (and the last few exchanges, so nothing feels forgotten).
-        const next = systemPrompt();
-        if (promptKey.current && next.key !== promptKey.current && LainAi.resetConversation) {
-          await LainAi.resetConversation(next.prompt);
-          promptKey.current = next.key;
-        }
-      }
-      let modelPrompt = `${nowLine()}\n${note}${prompt}`;
-      let caughtUpAt = 0;
-      if (wantsBrief(prompt) && getDb().session) {
-        caughtUpAt = Date.now();
-        modelPrompt = `${nowLine()}\n${await buildBrief(toolEnv())}`;
-      } else if (wantsCatchUp(prompt)) {
-        // She reads the Wired first; the model gets the posts, the chat shows only your question.
-        caughtUpAt = Date.now();
-        const digest = await buildDigest();
-        if (!digest.prompt) {
-          const quiet = 'The Wired was quiet while you were away. No new signals… just the hum.';
-          remember('lain', quiet);
-          markCaughtUp(getDb(), caughtUpAt);
-          setStatus('speaking');
-          await LainAi.speak(quiet);
-          return;
-        }
-        modelPrompt = `${nowLine()}\n${digest.prompt}`;
-      }
-      await respond(async () => {
-        const turn = await runTurn(generate, modelPrompt, toolEnv(), TOOLS);
-        if (!turn.answer) throw new Error('Lain returned an empty response. Try a shorter message.');
-        return turn;
-      }, () => { if (caughtUpAt) markCaughtUp(getDb(), caughtUpAt); });
+      const turn = await converse(prompt, { env: toolEnv(), systemPrompt });
+      remember('lain', turn.answer);
+      setStatus('speaking');
+      await LainAi.speak(turn.answer);
     } catch (failure) {
       setError(errorMessage(failure, 'Lain could not answer right now.').slice(0, 180));
       setStatus('error');
     }
-  }, [keyboard, setStatus, remember, respond, setPending, systemPrompt]);
+  }, [keyboard, setStatus, remember, systemPrompt]);
 
   const answerPending = useCallback((approved: boolean) => send(approved ? 'Yes, do it.' : 'No, cancel that.'), [send]);
 
@@ -254,7 +194,7 @@ export function LainProvider({ children }: { children: React.ReactNode }) {
       setStatus('loading');
       const system = systemPrompt();
       const loaded = await LainAi.loadModel(stored.path, system.prompt);
-      promptKey.current = system.key;
+      brain.promptKey = system.key;
       setStatus('ready');
       if (!quiet) Alert.alert('Lain is connected', `${chosen.name} is ready on the ${loaded.backend}. You can chat offline.`);
     } catch (failure) {
@@ -278,7 +218,7 @@ export function LainProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     // Already in memory (the JS reloaded): its prompt is unknown, so the first message refreshes it.
-    if (stored.loaded) { promptKey.current = 'unknown'; setStatus('ready'); }
+    if (stored.loaded) { brain.promptKey = brain.promptKey || 'unknown'; setStatus('ready'); }
     else if (stored.autoLoad || stored.loadedPath) void prepare({ quiet: true });
     else setStatus('downloaded');
   }, [prepare, setStatus, model.file]);
@@ -330,6 +270,7 @@ export function LainProvider({ children }: { children: React.ReactNode }) {
   // lainio://assist   long-press power/home (LainAssistActivity): open Lain, listening
   // lainio://brief    the morning brief notification
   // lainio://reminder a reminder notification
+  // lainio://lain     the assistant panel's "Open Lain IO", the widget
   // The model may still be loading (a cold start), so the action waits until she's ready.
   const queued = useRef<'listen' | 'brief' | null>(null);
   const runQueued = useCallback(() => {
@@ -344,9 +285,9 @@ export function LainProvider({ children }: { children: React.ReactNode }) {
     const handle = (url: string | null | undefined) => {
       if (!url?.startsWith('lainio://')) return;
       const what = url.slice('lainio://'.length).split(/[/?]/)[0];
-      if (what !== 'assist' && what !== 'brief' && what !== 'reminder') return;
+      if (what !== 'assist' && what !== 'brief' && what !== 'reminder' && what !== 'lain') return;
       nav.go('lain');
-      if (what === 'reminder') return;
+      if (what === 'reminder' || what === 'lain') return;
       queued.current = what === 'assist' ? 'listen' : 'brief';
       if (statusRef.current === 'downloaded') void prepare({ quiet: true });
       runQueued();
@@ -373,6 +314,18 @@ export function LainProvider({ children }: { children: React.ReactNode }) {
     if (remindersSettled) for (const r of old) void getDb().lain.deleteReminder(r.id).catch(() => {});
   }, [session, reminders, remindersSettled]);
   useEffect(() => { if (session) syncBrief(settings?.morningBrief); }, [session, settings?.morningBrief]);
+
+  // Lain outside the app (docs/PLAN-3d-widget.md): the panel, wallpaper and widget show the same
+  // Lain as this tab, in this theme, and answer with this model's persona when the app is closed.
+  useEffect(() => { LainAi?.setAppActivity?.(status); }, [status]);
+  useEffect(() => { LainAi?.setBasePrompt?.(model.systemPrompt); }, [model.systemPrompt]);
+  const appTheme = settings?.appTheme;
+  const themeId = isThemeId(appTheme) ? appTheme : 'wired';
+  const lainStyle = settings?.lainStyle ?? 'vaporwave';
+  useEffect(() => {
+    const p = THEMES[themeId].palette;
+    LainAi?.setAvatarLook?.({ clear: p.panelDeep, pink: p.pink, cyan: p.cyan, line: p.line, lineStrong: p.lineStrong, ink: p.ink, muted: p.muted, panel: p.panel, style: lainStyle });
+  }, [themeId, lainStyle]);
 
   const value = useMemo<LainState>(() => ({
     available: Boolean(LainAi), model, status, messages, error, progress, draft, setDraft, composerRef, send, catchUp, brief, pending, answerPending, prepare, toggleListening,

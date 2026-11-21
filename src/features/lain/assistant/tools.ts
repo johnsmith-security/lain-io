@@ -8,7 +8,8 @@ import { catchUpSince, markCaughtUp, newSignals } from '../digest';
 import { scheduleReminder } from './notices';
 import { hhmm, parseClock, parseWhen, spokenWhen, startOfDay } from './when';
 
-export type ToolEnv = { db: LainDb; settings: Settings; now: number };
+/** `locked`: the request came from the assistant panel over the lock screen (docs/PLAN-3d-widget.md §3). */
+export type ToolEnv = { db: LainDb; settings: Settings; now: number; locked?: boolean };
 type Args = Record<string, unknown>;
 
 export type Tool = {
@@ -31,8 +32,18 @@ function needsNative<K extends keyof NonNullable<typeof LainAi>>(name: K): NonNu
 
 async function allowed(permission: (typeof PermissionsAndroid.PERMISSIONS)[keyof typeof PermissionsAndroid.PERMISSIONS]): Promise<boolean> {
   if (Platform.OS !== 'android') return false;
-  if (await PermissionsAndroid.check(permission)) return true;
-  return (await PermissionsAndroid.request(permission)) === PermissionsAndroid.RESULTS.GRANTED;
+  try {
+    if (await PermissionsAndroid.check(permission)) return true;
+    return (await PermissionsAndroid.request(permission)) === PermissionsAndroid.RESULTS.GRANTED;
+  } catch {
+    // No activity to ask from (a request from the assistant panel while the app is closed).
+    return false;
+  }
+}
+
+/** Tools that read private data or act as the user don't run over the lock screen. */
+function unlocked(env: ToolEnv) {
+  if (env.locked) throw new Error('the phone is locked; ask the user to unlock it first');
 }
 
 /** Notifications need asking for on Android 13+; reminders still save without them. */
@@ -124,6 +135,7 @@ const TOOL_LIST: Tool[] = [
     name: 'my_day',
     usage: '{"day"?: "today" | "tomorrow"}: the user\'s calendar events and reminders',
     async run(args, env) {
+      unlocked(env);
       const plan = await dayPlan(env, text(args.day, 12).toLowerCase() === 'tomorrow' ? 1 : 0);
       return {
         day: plan.day,
@@ -137,6 +149,7 @@ const TOOL_LIST: Tool[] = [
     name: 'catch_up',
     usage: '{}: new posts in the Wired since the user last asked',
     async run(_args, env) {
+      unlocked(env);
       const { lines, count } = await newSignals(env.db, catchUpSince(env.db));
       markCaughtUp(env.db, env.now);
       return count ? { new_posts: count, posts: lines, note: 'only talk about these; mention people by @name' } : { new_posts: 0 };
@@ -145,12 +158,14 @@ const TOOL_LIST: Tool[] = [
   {
     name: 'post',
     usage: '{"text": text}: publish a post in the Wired as the user (the app asks them first)',
-    async confirm(args) {
+    async confirm(args, env) {
+      unlocked(env);
       const body = text(args.text ?? args.body, 1000);
       if (!body) throw new Error('What should the post say?');
       return `Post this to the Wired? ${quote(body)}`;
     },
     async run(args, env) {
+      unlocked(env);
       const post = await env.db.social.createPost(text(args.text ?? args.body, 1000));
       return { posted: true, id: post.id };
     },
@@ -159,12 +174,14 @@ const TOOL_LIST: Tool[] = [
     name: 'message',
     usage: '{"to": "@username", "text": text}: send a private message as the user (the app asks them first)',
     async confirm(args, env) {
+      unlocked(env);
       const { username } = await resolveUser(env, args.to ?? args.username);
       const body = text(args.text ?? args.message, 2000);
       if (!body) throw new Error('What should the message say?');
       return `Send @${username} this? ${quote(body)}`;
     },
     async run(args, env) {
+      unlocked(env);
       const { pub, username } = await resolveUser(env, args.to ?? args.username);
       const conversation = await env.db.messages.openDirect(pub);
       await env.db.messages.send(conversation.id, text(args.text ?? args.message, 2000));
@@ -186,6 +203,7 @@ const TOOL_LIST: Tool[] = [
     name: 'forget',
     usage: '{"fact": text}: delete a saved memory that matches',
     async run(args, env) {
+      unlocked(env);
       const wanted = words(text(args.fact ?? args.text, 300));
       const facts = env.db.lain.listMemory();
       let best: { id: string; text: string; score: number } | null = null;

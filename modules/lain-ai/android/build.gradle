@@ -11,6 +11,16 @@ android {
   defaultConfig {
     consumerProguardFiles 'consumer-rules.pro'
   }
+  // Lain's model (lain-native.glb, from scripts/native-glb.mjs) and rig tuning, shared with the Three.js avatar: the native renderer
+  // (avatar/, the overlay, the live wallpaper and the widget) reads them from the APK's assets.
+  sourceSets {
+    main {
+      assets.srcDirs += ['../../../assets/avatar']
+    }
+  }
+  testOptions {
+    unitTests.returnDefaultValues = true
+  }
 }
 
 // LiteRT-LM 0.19 is built with Kotlin 2.4; the app's toolchain (Expo) is on 2.2. Its API is plain
@@ -33,4 +43,12 @@ dependencies {
   implementation files('libs/sherpa-onnx-1.13.8.jar')
   // Unpacks the voice model archive (.tar.bz2) after download.
   implementation 'org.apache.commons:commons-compress:1.27.1'
+  // Lain's avatar outside the app (docs/PLAN-3d-widget.md): Filament renders lain.glb natively.
+  implementation 'com.google.android.filament:filament-android:1.71.5'
+  implementation 'com.google.android.filament:gltfio-android:1.71.5'
+  implementation 'com.google.android.filament:filament-utils-android:1.71.5'
+
+  testImplementation 'junit:junit:4.13.2'
+  // android.jar's org.json is a stub on the JVM.
+  testImplementation 'org.json:json:20240303'
 }

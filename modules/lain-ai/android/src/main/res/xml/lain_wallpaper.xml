@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lain on the home screen (docs/PLAN-3d-widget.md, phase 4). -->
+<wallpaper xmlns:android="http://schemas.android.com/apk/res/android"
+  android:description="@string/lain_wallpaper_description"
+  android:author="@string/lain_wallpaper_author"
+  android:showMetadataInPreview="true" />

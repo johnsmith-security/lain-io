@@ -9,6 +9,8 @@ import { C } from '../../theme/colors';
 import { themedStyles } from '../../theme/themedStyles';
 import type { MouthTrack } from './mouth';
 import { createIdle } from './idle';
+import { jawRig, lipRig, smoothMouth } from './face';
+import RIG from '../../../assets/avatar/rig.json';
 
 // Keep the asset reference static so Metro includes it in the native bundle.
 const MODEL_ASSET = require('../../../assets/models/lain.glb');
@@ -69,108 +71,12 @@ function applyVaporwaveMaterials(root: THREE.Object3D) {
     for (const material of materials) {
       const name = material.name.toLowerCase();
       const colorMaterial = material as THREE.Material & { color?: THREE.Color };
-      if (name.includes('肌')) colorMaterial.color?.set('#e9bfc6');
-      else if (name.includes('頬染') || name.includes('頬')) colorMaterial.color?.set('#ee91be');
-      else if (name.includes('目の光')) colorMaterial.color?.set('#59f3ff');
-      else if (name.includes('瞳')) colorMaterial.color?.set('#7653aa');
-      else if (name.includes('白目') || name.includes('歯')) colorMaterial.color?.set('#fbf3ff');
-      else if (name.includes('眉毛') || name.includes('睫毛') || name.includes('瞼線')) colorMaterial.color?.set('#392344');
-      else if (name.includes('口内') || name.includes('舌')) colorMaterial.color?.set('#b65e91');
-      else if (name.includes('髪飾り')) colorMaterial.color?.set('#59f3ff');
-      else if (name.includes('髪')) colorMaterial.color?.set('#423052');
-      else if (name.includes('上着_ライン')) colorMaterial.color?.set('#59f3ff');
-      else if (name.includes('上着_白')) colorMaterial.color?.set('#dcd5f1');
-      else if (name.includes('上着')) colorMaterial.color?.set('#7380ad');
-      else if (name.includes('ｴｲﾘｱﾝｳｪｱ')) colorMaterial.color?.set('#413255');
-      else if (name.includes('skin')) colorMaterial.color?.set('#e9bfc6');
-      else if (name.includes('cheek')) colorMaterial.color?.set('#ee91be');
-      else if (name.includes('hair')) colorMaterial.color?.set('#423052');
-      else if (name.includes('eye')) colorMaterial.color?.set('#7653aa');
-      else if (name.includes('coat_line')) colorMaterial.color?.set('#59f3ff');
-      else if (name.includes('coat')) colorMaterial.color?.set('#7380ad');
-      else if (name.includes('mouth') || name.includes('tongue')) colorMaterial.color?.set('#b65e91');
+      // First match wins (rig.json lists the specific names before the general ones).
+      const hit = RIG.colors.find(([part]) => name.includes(part));
+      if (hit) colorMaterial.color?.set(hit[1]);
       material.needsUpdate = true;
     }
   });
-}
-
-/** How far her jaw opens at full volume (radians). Lain speaks quietly: keep it small. */
-const JAW_MAX = 0.14;
-
-/**
- * Finds the jaw's hinge: the model's left-right axis, in the jaw's parent frame (the MMD rig's bone
- * axes are rotated, so it isn't simply X). The direction is whichever way moves the lower lip down.
- * Returns a function that poses the jaw open by 0–1.
- */
-function jawRig(model: THREE.Object3D): ((open: number) => void) | null {
-  const jaw = model.getObjectByName('下顎');
-  const lip = model.getObjectByName('中下唇') ?? jaw?.children[0];
-  if (!jaw?.parent || !lip) return null;
-  model.updateWorldMatrix(true, true);
-  const base = jaw.quaternion.clone();
-  const parentWorld = jaw.parent.getWorldQuaternion(new THREE.Quaternion());
-  const hinge = new THREE.Vector3(1, 0, 0)
-    .applyQuaternion(model.getWorldQuaternion(new THREE.Quaternion()))
-    .applyQuaternion(parentWorld.invert())
-    .normalize();
-  const turn = new THREE.Quaternion();
-  const pose = (angle: number) => {
-    jaw.quaternion.copy(turn.setFromAxisAngle(hinge, angle)).multiply(base);
-  };
-  const lipHeight = (angle: number) => {
-    pose(angle);
-    lip.updateWorldMatrix(true, false);
-    return lip.getWorldPosition(new THREE.Vector3()).y;
-  };
-  const direction = lipHeight(0.2) < lipHeight(-0.2) ? 1 : -1;
-  pose(0);
-  return (open: number) => pose(direction * open * JAW_MAX);
-}
-
-/**
- * How far her lips move for a vowel shape, in the model's own units (≈ metres; her lip bones sit
- * ±8.6 mm from the centre line). Small on purpose: she speaks softly, and the face is tiny on screen.
- */
-const LIPS = { spread: 0.0016, round: 0.0021, pucker: 0.0014, lift: 0.0004 };
-
-/**
- * Lip shapes from the six lip bones (上唇/下唇 .L/.R and the 中 centre ones), which the model has
- * even though it has no visemes. `shape` −1 rounds them ("oo": corners in, lips forward), +1 spreads
- * them ("ee": corners out and back, upper lip up a touch). Offsets are given in model space and
- * converted once into each bone's parent frame, so they ride along with the jaw and head.
- */
-function lipRig(model: THREE.Object3D): ((open: number, shape: number) => void) | null {
-  const spec = [
-    { name: '上唇.L', side: 1, upper: true }, { name: '上唇.R', side: -1, upper: true }, { name: '中上唇', side: 0, upper: true },
-    { name: '下唇.L', side: 1, upper: false }, { name: '下唇.R', side: -1, upper: false }, { name: '中下唇', side: 0, upper: false },
-  ];
-  model.updateWorldMatrix(true, true);
-  const bones = spec.flatMap(({ name, side, upper }) => {
-    const bone = model.getObjectByName(name);
-    if (!bone?.parent) return [];
-    const parent = bone.parent;
-    const world = bone.getWorldPosition(new THREE.Vector3());
-    const inModel = model.worldToLocal(world.clone());
-    const restLocal = parent.worldToLocal(world.clone());
-    // A model-space unit step along `axis`, expressed in the parent's frame.
-    const along = (axis: THREE.Vector3) => parent.worldToLocal(model.localToWorld(inModel.clone().add(axis))).sub(restLocal);
-    return [{ bone, side, upper, rest: bone.position.clone(), x: along(new THREE.Vector3(1, 0, 0)), y: along(new THREE.Vector3(0, 1, 0)), z: along(new THREE.Vector3(0, 0, 1)) }];
-  });
-  if (bones.length < 4) return null;
-  const offset = new THREE.Vector3();
-  return (open: number, shape: number) => {
-    // Lips shape vowels even when nearly closed ("oo"), but less so in silence.
-    const weight = Math.min(1, 0.35 + open * 1.5);
-    const spread = Math.max(0, shape) * weight;
-    const round = Math.max(0, -shape) * weight;
-    for (const b of bones) {
-      const outward = b.side * (spread * LIPS.spread - round * LIPS.round);
-      const forward = (b.side ? 0.6 : 1) * round * LIPS.pucker - spread * 0.0004;
-      const up = b.upper ? spread * LIPS.lift : 0;
-      offset.copy(b.x).multiplyScalar(outward).addScaledVector(b.z, forward).addScaledVector(b.y, up);
-      b.bone.position.copy(b.rest).add(offset);
-    }
-  };
 }
 
 type AvatarActivity = 'missing' | 'downloaded' | 'downloading' | 'loading' | 'ready' | 'thinking' | 'listening' | 'processing' | 'speaking' | 'error';
@@ -369,12 +275,12 @@ export default function AvatarScene({ animationState = 'ready', stageHeight = 30
         const heard = mouthRef.current?.sample(Date.now());
         const target = heard ?? (speaking ? Math.max(0, 0.35 + 0.45 * Math.sin(t * 11) * Math.sin(t * 7.3)) : 0);
         // Opens quickly on a syllable, closes a little slower: reads as speech, not flapping.
-        mouthOpen += (target - mouthOpen) * (target > mouthOpen ? 0.6 : 0.3);
+        mouthOpen = smoothMouth.open(mouthOpen, target);
         openJaw?.(mouthOpen);
         // Lip shape: from the voice's own track when it sends one; otherwise improvised while speaking.
         const heardShape = mouthRef.current?.sampleShape(Date.now());
         const shapeTarget = heardShape ?? (speaking ? 0.55 * Math.sin(t * 4.7) * Math.sin(t * 1.9 + 1) : 0);
-        lipShape += (shapeTarget - lipShape) * 0.35;
+        lipShape = smoothMouth.shape(lipShape, shapeTarget);
         shapeLips?.(mouthOpen, lipShape);
         idle.update(t, listening ? 'listening' : thinking ? 'thinking' : speaking ? 'speaking' : currentState === 'error' ? 'error' : 'idle', mouthOpen);
         const spin = spinRef.current;

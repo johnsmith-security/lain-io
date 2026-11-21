@@ -20,6 +20,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showSensitiveMedia: false,
   relays: [],
   lainMemory: true,
+  lainRenderer: 'native',
   morningBrief: '',
   updatedAt: 0,
 };

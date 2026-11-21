@@ -9,6 +9,8 @@
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
   <!-- Optional: on time to the minute when the user allows "Alarms & reminders"; otherwise inexact. -->
   <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+  <!-- The live wallpaper needs this feature; phones without it simply don't offer the wallpaper. -->
+  <uses-feature android:name="android.software.live_wallpaper" android:required="false" />
 
   <application>
     <uses-native-library android:name="libvndksupport.so" android:required="false" />
@@ -31,6 +33,65 @@
         <category android:name="android.intent.category.DEFAULT" />
       </intent-filter>
     </activity>
+
+    <!-- Developer check of the native avatar; only adb can open it (DUMP is a shell-only permission). -->
+    <activity
+      android:name="expo.modules.lainai.avatar.AvatarPreviewActivity"
+      android:exported="true"
+      android:permission="android.permission.DUMP"
+      android:excludeFromRecents="true"
+      android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+
+    <!-- Lain outside the app (docs/PLAN-3d-widget.md) -->
+    <!-- The assistant: the panel over any app (long-press power once Lain is the digital assistant). -->
+    <service
+      android:name="expo.modules.lainai.overlay.LainInteractionService"
+      android:exported="true"
+      android:label="@string/lain_assistant_label"
+      android:permission="android.permission.BIND_VOICE_INTERACTION">
+      <meta-data android:name="android.voice_interaction" android:resource="@xml/lain_interaction" />
+      <intent-filter>
+        <action android:name="android.service.voice.VoiceInteractionService" />
+      </intent-filter>
+    </service>
+    <service
+      android:name="expo.modules.lainai.overlay.LainSessionService"
+      android:exported="true"
+      android:permission="android.permission.BIND_VOICE_INTERACTION" />
+    <!-- Android makes an assistant's recognition service the phone's default; it passes requests on to the phone's own on-device recognizer. -->
+    <service
+      android:name="expo.modules.lainai.overlay.LainRecognitionService"
+      android:exported="true"
+      android:label="@string/lain_assistant_label">
+      <intent-filter>
+        <action android:name="android.speech.RecognitionService" />
+        <category android:name="android.intent.category.DEFAULT" />
+      </intent-filter>
+      <meta-data android:name="android.speech" android:resource="@xml/lain_recognition" />
+    </service>
+
+    <!-- The live wallpaper. -->
+    <service
+      android:name="expo.modules.lainai.surfaces.LainWallpaperService"
+      android:exported="true"
+      android:label="@string/lain_wallpaper_label"
+      android:permission="android.permission.BIND_WALLPAPER">
+      <intent-filter>
+        <action android:name="android.service.wallpaper.WallpaperService" />
+      </intent-filter>
+      <meta-data android:name="android.service.wallpaper" android:resource="@xml/lain_wallpaper" />
+    </service>
+
+    <!-- The widget. -->
+    <receiver
+      android:name="expo.modules.lainai.surfaces.LainWidget"
+      android:exported="true"
+      android:label="@string/lain_widget_label">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/lain_widget" />
+    </receiver>
 
     <receiver android:name="expo.modules.lainai.LainNoticeReceiver" android:exported="false" />
     <receiver android:name="expo.modules.lainai.LainBootReceiver" android:exported="true">

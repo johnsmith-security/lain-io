@@ -13,6 +13,7 @@ import { SendButton } from '../../ui/SendButton';
 import { ExternalMedia } from '../../ui/media/ExternalMedia';
 import { firstExternalMediaUrl } from '../../ui/media/mediaLinks';
 import AvatarScene from './AvatarScene';
+import NativeAvatar, { hasNativeAvatar } from './NativeAvatar';
 import { ACTIVE_STATUSES, useLain, type LainStatus } from './LainProvider';
 import { LainLog } from './LainLog';
 
@@ -42,7 +43,9 @@ export function LainScreen() {
           <LainLog hidden={!compact} />
           <View style={[styles.frame, compact && styles.compactFrame, visualStyle === 'wired' && styles.wiredFrame]}>
             <View style={styles.meta}><Text style={styles.tag}>3D ARCHIVE</Text><Text style={styles.stageStatus}>● {stageLabel(lain.status)}</Text></View>
-            <AvatarScene animationState={lain.status} fill={compact} visualStyle={visualStyle} mouth={lain.mouth} />
+            {hasNativeAvatar && settings?.lainRenderer !== 'three'
+              ? <NativeAvatar fill={compact} />
+              : <AvatarScene animationState={lain.status} fill={compact} visualStyle={visualStyle} mouth={lain.mouth} />}
             <View style={styles.caption}><Text style={styles.name}>Lain</Text><Text style={styles.hint}>{compact ? 'SWIPE ↔ TO ROTATE' : 'ROTATE · EXPLORE · CONNECT'}</Text></View>
           </View>
         </View>

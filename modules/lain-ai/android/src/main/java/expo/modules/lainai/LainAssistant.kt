@@ -236,18 +236,27 @@ class LainBootReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
       LainAssistant.rearmAll(context)
+      // After an update the widget's pictures may be from an older renderer: redraw them.
+      expo.modules.lainai.core.LainCore.init(context)
+      val surfaces = expo.modules.lainai.surfaces.LainSurfaces
+      if (surfaces.widgetIds(context).isNotEmpty() && !surfaces.hasFrames(context)) {
+        val done = goAsync()
+        surfaces.renderWidgetFrames(context) { done.finish() }
+      }
     }
   }
 }
 
 /**
- * What Android starts when Lain is the default digital assistant and the user long-presses power
- * or home (ACTION_ASSIST), or presses a headset's voice button (VOICE_COMMAND). It opens the Lain
- * tab listening, through the app's own lainio:// link, and gets out of the way.
+ * Opens Lain to talk: the widget's mic, a headset's voice button (VOICE_COMMAND), and the assist
+ * gesture on phones where the assistant panel (overlay/LainInteractionService) isn't available.
+ * With the panel, Lain answers over the current app; otherwise this opens the Lain tab listening,
+ * through the app's own lainio:// link. Either way it gets out of the way.
  */
 class LainAssistActivity : Activity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    if (expo.modules.lainai.overlay.LainInteractionService.open()) { finish(); return }
     val open = Intent(Intent.ACTION_VIEW, Uri.parse("lainio://assist")).setPackage(packageName)
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
     try { startActivity(open) } catch (error: Throwable) {

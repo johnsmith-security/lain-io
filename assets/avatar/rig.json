@@ -1,0 +1,43 @@
+{
+  "_comment": "Lain's avatar tuning, shared by the Three.js avatar (AvatarScene.tsx, idle.ts) and the native renderer (modules/lain-ai .../avatar). Angles in radians, model axes (see idle.ts). Lengths in model units (about metres).",
+  "colors": [
+    ["肌", "#e9bfc6"],
+    ["頬染", "#ee91be"],
+    ["頬", "#ee91be"],
+    ["目の光", "#59f3ff"],
+    ["瞳", "#7653aa"],
+    ["白目", "#fbf3ff"],
+    ["歯", "#fbf3ff"],
+    ["眉毛", "#392344"],
+    ["睫毛", "#392344"],
+    ["瞼線", "#392344"],
+    ["口内", "#b65e91"],
+    ["舌", "#b65e91"],
+    ["髪飾り", "#59f3ff"],
+    ["髪", "#423052"],
+    ["上着_ライン", "#59f3ff"],
+    ["上着_白", "#dcd5f1"],
+    ["上着", "#7380ad"],
+    ["ｴｲﾘｱﾝｳｪｱ", "#413255"],
+    ["skin", "#e9bfc6"],
+    ["cheek", "#ee91be"],
+    ["hair", "#423052"],
+    ["eye", "#7653aa"],
+    ["coat_line", "#59f3ff"],
+    ["coat", "#7380ad"],
+    ["mouth", "#b65e91"],
+    ["tongue", "#b65e91"]
+  ],
+  "jawMax": 0.14,
+  "lips": { "spread": 0.0016, "round": 0.0021, "pucker": 0.0014, "lift": 0.0004 },
+  "idle": { "blinkClosed": 0.55, "armRest": 0.2, "wristRest": 0.3, "elbowRest": -0.12 },
+  "reactions": {
+    "notice": { "pose": { "headPitch": -0.03, "lean": 0.025, "lid": -0.07 }, "duration": 0.9 },
+    "mmhm": { "pose": { "headPitch": 0.045 }, "duration": 0.55 },
+    "gotIt": { "pose": { "headPitch": 0.07, "lid": 0.12 }, "duration": 0.6 },
+    "breathIn": { "pose": { "breath": 1, "headPitch": -0.02, "lid": -0.04 }, "duration": 0.7 },
+    "closing": { "pose": { "headPitch": 0.06, "lid": 0.25, "breath": -0.8, "lean": -0.01 }, "duration": 1.3 },
+    "unsure": { "pose": { "headYaw": 0.035, "headPitch": 0.04 }, "duration": 0.9, "shape": "shake" }
+  },
+  "mouthSmoothing": { "open": 0.6, "close": 0.3, "shape": 0.35 }
+}

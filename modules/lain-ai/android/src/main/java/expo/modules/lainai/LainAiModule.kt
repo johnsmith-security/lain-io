@@ -1,27 +1,19 @@
 package expo.modules.lainai
 
-import android.content.Intent
-import android.os.Build
 import android.os.StatFs
-import android.os.Bundle
 import android.util.Log
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import androidx.core.os.bundleOf
-import com.google.ai.edge.litertlm.Backend
-import com.google.ai.edge.litertlm.Contents
-import com.google.ai.edge.litertlm.Conversation
-import com.google.ai.edge.litertlm.ConversationConfig
-import com.google.ai.edge.litertlm.Engine
-import com.google.ai.edge.litertlm.EngineConfig
-import com.google.ai.edge.litertlm.SamplerConfig
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.lainai.avatar.AvatarLook
+import expo.modules.lainai.core.CORE_PREFS
+import expo.modules.lainai.core.LainCore
+import expo.modules.lainai.core.Owner
+import expo.modules.lainai.core.PREF_AUTO_LOAD
+import expo.modules.lainai.core.PREF_VOICE_EFFECT
+import expo.modules.lainai.surfaces.LainSurfaces
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -31,33 +23,36 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.Locale
 
 private const val MODEL_DOWNLOAD_TAG = "LainAiDownload"
-private const val PREFS = "lain_ai"
-// Set after the user loads the model once; the app then loads it on every launch.
-// Cleared while a load is in progress, so a load that crashes the process can't loop.
-private const val PREF_AUTO_LOAD = "autoLoad"
-private const val PREF_VOICE_EFFECT = "voiceEffect"
 private const val DEFAULT_MODEL_FILE = "gemma-4-E2B-it.litertlm"
-/** Used when JS passes no prompt (older bundles). The JS model registry normally supplies one per model. */
-private const val DEFAULT_SYSTEM_PROMPT = "You are Lain Iwakura from Serial Experiments Lain. Speak softly and plainly, with quiet curiosity, the way you would in a dim room late at night. Answer in one to three short sentences. Prefer commas and pauses over exclamation marks. Your replies are read aloud, so never use emoji, markdown, lists or headings. Do not claim to be a real person."
 
 class LainAiModule : Module() {
-  private var engine: Engine? = null
-  private var conversation: Conversation? = null
-  private var speechRecognizer: SpeechRecognizer? = null
-  private var textToSpeech: TextToSpeech? = null
-  private var ttsReady = false
-  private var loadedBackend: String? = null
-  private var loadedPath: String? = null
-  private var voice: LainVoice? = null
   /** One voice download/unpack at a time; a second caller waits and then finds it installed. */
   private val voiceInstall = Mutex()
 
+  // The model, voice and microphone live in LainCore (shared with the overlay, wallpaper and
+  // widget, docs/PLAN-3d-widget.md); this module is the app's door to them. Speech results the
+  // overlay asked for stay with the overlay.
+  private val forward = LainCore.Listener { name, body, owner ->
+    if (owner == Owner.OVERLAY) return@Listener
+    sendEvent(name, bundleOf(*body.toList().toTypedArray()))
+  }
+
   override fun definition() = ModuleDefinition {
     Name("LainAi")
-    Events("onModelDownloadProgress", "onVoiceDownloadProgress", "onVoiceMouth", "onSpeechResult", "onSpeechError", "onSpeechState", "onSpeechDone")
+    Events("onModelDownloadProgress", "onVoiceDownloadProgress", "onVoiceMouth", "onSpeechResult", "onSpeechError", "onSpeechState", "onSpeechDone", "onSpeechPartial", "onCoreRequest")
+
+    OnCreate {
+      LainCore.init(context())
+      LainCore.addListener(forward)
+    }
+
+    // The native avatar for the Lain tab (docs/PLAN-3d-widget.md, phase 6).
+    View(expo.modules.lainai.avatar.LainAvatarView::class) {
+      Prop("bust") { view: expo.modules.lainai.avatar.LainAvatarView, bust: Boolean -> view.setBust(bust) }
+    }
+    Function("hasAvatarView") { true }
 
     // Several models can be installed side by side (stock Gemma, the Lain fine-tune); each is one
     // .litertlm file in files/models, named by the JS model registry.
@@ -65,8 +60,8 @@ class LainAiModule : Module() {
       val file = modelFile(fileName)
       mapOf(
         "downloaded" to (file.exists() && file.length() > 0L), "path" to file.absolutePath, "bytes" to file.length(),
-        "loaded" to (conversation != null && loadedPath == file.absolutePath), "loadedPath" to loadedPath,
-        "backend" to loadedBackend, "autoLoad" to prefs().getBoolean(PREF_AUTO_LOAD, false)
+        "loaded" to (LainCore.isLoaded && LainCore.loadedPath == file.absolutePath), "loadedPath" to LainCore.loadedPath,
+        "backend" to LainCore.loadedBackend, "autoLoad" to prefs().getBoolean(PREF_AUTO_LOAD, false)
       )
     }
 
@@ -88,14 +83,14 @@ class LainAiModule : Module() {
     AsyncFunction("deleteModel") Coroutine { fileName: String ->
       withContext(Dispatchers.IO) {
         val file = modelFile(fileName)
-        if (loadedPath == file.absolutePath) closeModel()
+        if (LainCore.loadedPath == file.absolutePath) LainCore.unload(forget = false)
         File(file.parentFile, file.name + ".part").delete()
         file.delete()
       }
     }
 
     Function("getVoiceStatus") {
-      mapOf("installed" to LainVoice.isInstalled(voiceDir()), "installing" to voiceInstall.isLocked, "effect" to voiceEffect())
+      mapOf("installed" to LainVoice.isInstalled(LainCore.voiceDir()), "installing" to voiceInstall.isLocked, "effect" to LainCore.voiceEffect())
     }
 
     Function("setVoiceEffect") { effect: String ->
@@ -106,7 +101,7 @@ class LainAiModule : Module() {
 
     AsyncFunction("downloadVoice") Coroutine { voiceUrl: String ->
       withContext(Dispatchers.IO) { voiceInstall.withLock {
-        val dir = voiceDir()
+        val dir = LainCore.voiceDir()
         if (LainVoice.isInstalled(dir)) return@withLock true
         val archive = File(dir.parentFile, "$VOICE_ARCHIVE_ROOT.tar.bz2")
         downloadFile(voiceUrl, archive, "Lain's voice", minFreeBytes = 450_000_000L, minBytes = 50_000_000L, progressEvent = "onVoiceDownloadProgress")
@@ -117,93 +112,43 @@ class LainAiModule : Module() {
           throw IllegalStateException("Could not unpack Lain's voice: ${error.message ?: error.javaClass.simpleName}", error)
         }
         archive.delete()
-        voice?.release()
-        voice = null
-        lainVoice().prewarm()
+        LainCore.resetVoice()
         true
       } }
     }
 
     AsyncFunction("stopSpeaking") {
-      voice?.stop()
-      textToSpeech?.stop()
+      LainCore.stopSpeaking()
       true
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("loadModel") Coroutine { modelPath: String, systemPrompt: String? ->
-      withContext(Dispatchers.IO) {
-        closeModel()
-        prefs().edit().putBoolean(PREF_AUTO_LOAD, false).commit()
-        val model = File(modelPath)
-        require(model.exists() && model.length() > 0L) { "The model has not finished downloading." }
-        // LiteRT caches compiled GPU programs and weights per model path. Key the cache by the file's
-        // identity too, or a replaced file (an update, a sideloaded test build) runs the OLD weights.
-        val cacheRoot = File(requireNotNull(appContext.reactContext).cacheDir, "litert")
-        val cacheKey = "${model.nameWithoutExtension}-${model.length()}-${model.lastModified()}"
-        cacheRoot.listFiles()?.filter { it.name.startsWith("${model.nameWithoutExtension}-") && it.name != cacheKey }?.forEach { it.deleteRecursively() }
-        val cache = File(cacheRoot, cacheKey).apply { mkdirs() }.absolutePath
-        val conversationConfig = conversationConfig(systemPrompt)
-        // A backend only counts once a conversation exists: an engine can "initialize" on the GPU
-        // and still be unusable (e.g. ops the GPU delegate doesn't support), so that falls back too.
-        fun start(backend: Backend): Pair<Engine, Conversation> {
-          val candidate = Engine(EngineConfig(modelPath = model.absolutePath, backend = backend, cacheDir = cache))
-          try {
-            candidate.initialize()
-            return candidate to candidate.createConversation(conversationConfig)
-          } catch (error: Throwable) {
-            // close() on an engine that never initialized throws its own error; keep the real one.
-            runCatching { candidate.close() }
-            throw error
-          }
-        }
-        var gpuError: Throwable? = null
-        val started = try {
-          start(Backend.GPU())
-        } catch (error: Throwable) {
-          gpuError = error
-          Log.w(MODEL_DOWNLOAD_TAG, "GPU backend failed for ${model.name}; trying CPU.", error)
-          val memory = android.app.ActivityManager.MemoryInfo()
-          (requireNotNull(appContext.reactContext).getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(memory)
-          if (memory.availMem < 1_500_000_000L) {
-            throw IllegalStateException("The GPU backend could not start and this phone has too little free memory for CPU inference. Close other apps and retry, or use a phone with more memory.", gpuError)
-          }
-          try {
-            start(Backend.CPU())
-          } catch (cpuError: Throwable) {
-            cpuError.addSuppressed(error)
-            throw cpuError
-          }
-        }
-        engine = started.first
-        conversation = started.second
-        loadedBackend = if (gpuError == null) "GPU" else "CPU"
-        loadedPath = model.absolutePath
-        prefs().edit().putBoolean(PREF_AUTO_LOAD, true).apply()
-        if (LainVoice.isInstalled(voiceDir())) lainVoice().prewarm()
-        mapOf("ready" to true, "backend" to loadedBackend)
-      }
+      val backend = LainCore.load(modelPath, systemPrompt)
+      mapOf("ready" to true, "backend" to backend)
     }
 
-    AsyncFunction("generate") Coroutine { prompt: String ->
-      withContext(Dispatchers.IO) {
-        val activeConversation = conversation ?: throw IllegalStateException("Load the Lain model before sending a message.")
-        val answer = StringBuilder()
-        activeConversation.sendMessageAsync(prompt).collect { message -> answer.append(message.toString()) }
-        answer.toString().trim()
-      }
-    }
+    AsyncFunction("generate") Coroutine { prompt: String -> LainCore.generate(prompt) }
 
     // A fresh conversation on the loaded engine with a new system prompt (memory changed, or the
     // assistant's context needs rebuilding). Cheap: the weights stay in memory.
-    AsyncFunction("resetConversation") Coroutine { systemPrompt: String ->
-      withContext(Dispatchers.IO) {
-        val activeEngine = engine ?: throw IllegalStateException("Load the Lain model first.")
-        conversation?.close()
-        conversation = null
-        conversation = activeEngine.createConversation(conversationConfig(systemPrompt))
-        true
-      }
-    }
+    AsyncFunction("resetConversation") Coroutine { systemPrompt: String -> LainCore.reset(systemPrompt); true }
+
+    AsyncFunction("unloadModel") Coroutine { -> LainCore.unload(forget = true); true }
+
+    AsyncFunction("startListening") {
+      LainCore.startListening(Owner.APP)
+      true
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("stopListening") {
+      LainCore.stopListening()
+      true
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("speak") { reply: String ->
+      LainCore.speak(reply)
+      true
+    }.runOnQueue(Queues.MAIN)
 
     // ---------- assistant (LainAssistant.kt) ----------
 
@@ -241,113 +186,52 @@ class LainAiModule : Module() {
       LainAssistant.openAssistantSettings(context(), appContext.currentActivity); true
     }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("unloadModel") Coroutine { ->
-      withContext(Dispatchers.IO) {
-        closeModel()
-        prefs().edit().putBoolean(PREF_AUTO_LOAD, false).apply()
-      }
+    // ---------- Lain outside the app (docs/PLAN-3d-widget.md) ----------
+
+    /** headless.ts registered its handler: requests from the overlay can be answered. */
+    Function("coreAttach") { LainCore.brainReady = true; true }
+
+    Function("coreReply") { id: String, answer: String, pending: String?, ran: List<String>? ->
+      LainCore.reply(id, answer, pending, ran ?: emptyList()); true
+    }
+
+    /** The app's status (LainProvider), so the overlay, wallpaper and widget show the same Lain. */
+    Function("setAppActivity") { status: String -> LainCore.setAppActivity(status); true }
+
+    /** The chosen model's persona, for requests made while the app isn't running. */
+    Function("setBasePrompt") { prompt: String -> LainCore.basePrompt = prompt; true }
+    Function("getBasePrompt") { LainCore.basePrompt }
+
+    /** The theme's colours for the native avatars. */
+    Function("setAvatarLook") { look: Map<String, String> ->
+      val d = AvatarLook()
+      val next = AvatarLook(look["clear"] ?: d.clear, look["pink"] ?: d.pink, look["cyan"] ?: d.cyan, look["line"] ?: d.line,
+        look["lineStrong"] ?: d.lineStrong, look["ink"] ?: d.ink, look["muted"] ?: d.muted, look["panel"] ?: d.panel, look["style"] ?: d.style)
+      if (next != AvatarLook.load(context())) { AvatarLook.save(context(), next); LainSurfaces.lookChanged(context()) }
       true
     }
 
-    AsyncFunction("startListening") {
-      val context = requireNotNull(appContext.reactContext)
-      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
-        throw IllegalStateException("This Android device does not provide on-device speech recognition. You can still chat by typing.")
-      }
-      speechRecognizer?.destroy()
-      speechRecognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context).apply {
-        setRecognitionListener(object : RecognitionListener {
-          override fun onReadyForSpeech(params: Bundle?) { sendEvent("onSpeechState", bundleOf("state" to "listening")) }
-          override fun onBeginningOfSpeech() {}
-          override fun onRmsChanged(rmsdB: Float) {}
-          override fun onBufferReceived(buffer: ByteArray?) {}
-          override fun onEndOfSpeech() { sendEvent("onSpeechState", bundleOf("state" to "processing")) }
-          override fun onError(error: Int) {
-            sendEvent("onSpeechError", bundleOf("message" to "Speech recognition stopped (code $error)."))
-            sendEvent("onSpeechState", bundleOf("state" to "idle"))
-          }
-          override fun onResults(results: Bundle?) {
-            val transcript = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-            sendEvent("onSpeechResult", bundleOf("text" to transcript))
-            sendEvent("onSpeechState", bundleOf("state" to "idle"))
-          }
-          override fun onPartialResults(partialResults: Bundle?) {}
-          override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-          putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-          putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-          putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-          putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-        }
-        startListening(intent)
-      }
-      true
+    Function("getKeepWarm") { LainCore.keepWarmMinutes }
+    Function("setKeepWarm") { minutes: Int -> LainCore.keepWarmMinutes = minutes; true }
+
+    Function("getSurfaceStatus") { LainSurfaces.status(context()) }
+    Function("setWallpaperFraming") { framing: Map<String, Any?> -> LainSurfaces.setWallpaperFraming(context(), framing); true }
+
+    AsyncFunction("openLiveWallpaper") {
+      LainSurfaces.openWallpaperPicker(context(), appContext.currentActivity); true
     }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("stopListening") {
-      speechRecognizer?.stopListening()
-      true
-    }.runOnQueue(Queues.MAIN)
-
-    AsyncFunction("speak") Coroutine { reply: String ->
-      val context = requireNotNull(appContext.reactContext)
-      val text = speakableText(reply)
-      withContext(Dispatchers.Main) {
-        if (text.isEmpty()) {
-          sendEvent("onSpeechDone", bundleOf("done" to true))
-          sendEvent("onSpeechState", bundleOf("state" to "idle"))
-        } else if (LainVoice.isInstalled(voiceDir())) {
-          // Lain's own neural voice, once it has been downloaded.
-          lainVoice().speak(text, wired = voiceEffect() == "wired")
-        } else if (!ttsReady) {
-          textToSpeech = TextToSpeech(context) { status ->
-            ttsReady = status == TextToSpeech.SUCCESS
-            if (ttsReady) {
-              val desiredLanguage = Locale.getDefault().language
-              val offlineVoice = textToSpeech?.voices?.firstOrNull {
-                !it.isNetworkConnectionRequired && it.locale.language == desiredLanguage
-              }
-              if (offlineVoice == null) {
-                sendEvent("onSpeechError", bundleOf("message" to "Install an offline text-to-speech voice in Android settings to hear Lain's replies."))
-                sendEvent("onSpeechState", bundleOf("state" to "idle"))
-                return@TextToSpeech
-              }
-              textToSpeech?.voice = offlineVoice
-              // Until her own voice is downloaded: a little higher and slower, closer to her quiet delivery.
-              textToSpeech?.setPitch(1.08f)
-              textToSpeech?.setSpeechRate(0.88f)
-              textToSpeech?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) { sendEvent("onSpeechState", bundleOf("state" to "speaking")) }
-                override fun onDone(utteranceId: String?) {
-                  sendEvent("onSpeechDone", bundleOf("done" to true))
-                  sendEvent("onSpeechState", bundleOf("state" to "idle"))
-                }
-                @Deprecated("Deprecated in Java")
-                override fun onError(utteranceId: String?) { sendEvent("onSpeechState", bundleOf("state" to "idle")) }
-              })
-              textToSpeech?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "lain-${System.currentTimeMillis()}")
-            }
-          }
-        } else {
-          textToSpeech?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "lain-${System.currentTimeMillis()}")
-        }
-        true
-      }
-    }
+    AsyncFunction("pinWidget") { LainSurfaces.pinWidget(context()) }.runOnQueue(Queues.MAIN)
 
     OnDestroy {
-      voice?.release()
-      voice = null
-      speechRecognizer?.destroy()
-      textToSpeech?.stop()
-      textToSpeech?.shutdown()
-      closeModel()
+      // The JS runtime is going away (reload or exit); the model and voice stay with LainCore.
+      LainCore.removeListener(forward)
+      LainCore.brainReady = false
     }
   }
 
   private fun modelFile(fileName: String? = null): File {
-    val context = requireNotNull(appContext.reactContext)
+    val context = context()
     val name = fileName?.takeIf { it.isNotBlank() } ?: DEFAULT_MODEL_FILE
     require(Regex("^[A-Za-z0-9._-]+\\.litertlm$").matches(name)) { "Invalid model file name: $name" }
     // Developer sideload: `adb push x.litertlm /sdcard/Android/data/<package>/files/models/` wins over a download.
@@ -364,14 +248,6 @@ class LainAiModule : Module() {
     }
     return digest.digest().joinToString("") { "%02x".format(it) }
   }
-
-  private fun voiceDir(): File = File(requireNotNull(appContext.reactContext).filesDir, "voices/$VOICE_ARCHIVE_ROOT")
-
-  private fun voiceEffect(): String = prefs().getString(PREF_VOICE_EFFECT, "wired") ?: "wired"
-
-  private fun lainVoice(): LainVoice = voice ?: LainVoice(voiceDir()) { name, body ->
-    sendEvent(name, bundleOf(*body.toList().toTypedArray()))
-  }.also { voice = it }
 
   /**
    * Resumable download to [destination] (via a .part file), with progress on [progressEvent].
@@ -458,21 +334,7 @@ class LainAiModule : Module() {
     }
   }
 
-  private fun prefs() = requireNotNull(appContext.reactContext).getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+  private fun prefs() = context().getSharedPreferences(CORE_PREFS, android.content.Context.MODE_PRIVATE)
 
-  private fun context(): android.content.Context = requireNotNull(appContext.reactContext)
-
-  private fun conversationConfig(systemPrompt: String?) = ConversationConfig(
-    systemInstruction = Contents.of(systemPrompt?.takeIf { it.isNotBlank() } ?: DEFAULT_SYSTEM_PROMPT),
-    samplerConfig = SamplerConfig(topK = 40, topP = 0.9, temperature = 0.8)
-  )
-
-  private fun closeModel() {
-    loadedBackend = null
-    loadedPath = null
-    conversation?.close()
-    conversation = null
-    engine?.close()
-    engine = null
-  }
+  private fun context(): android.content.Context = requireNotNull(appContext.reactContext).applicationContext
 }

@@ -1,13 +1,21 @@
 # Lain IO app: code map
 
 ```
-index.js                         entry: crypto polyfill, then registers src/app/App
+index.js                         entry: crypto polyfill, Lain's headless brain, then registers src/app/App
 app.json · metro.config.js       Expo config (glb assets enabled in Metro)
 assets/models/lain.glb           the 3D Lain
+assets/avatar/rig.json           her animation tuning, shared by the Three.js and native avatars
 modules/lain-ai/                 native Expo module: Gemma 4 E2B (LiteRT-LM), speech input, Lain's voice
                                  (Kokoro via sherpa-onnx, LainVoice.kt + WiredFx.kt; system TTS fallback)
+  core/LainCore.kt               model, voice and mic for the whole process; requests to the JS brain
+  avatar/                        native Lain (Filament): Skeleton, Idle + Face (ports of idle.ts, face.ts),
+                                 AvatarRenderer, AvatarFeed (state + mouth), AvatarPreviewActivity (adb only)
+  overlay/                       the assistant panel: LainInteractionService, LainSession, recognition service
+  surfaces/                      live wallpaper (LainWallpaperService), widget (LainWidget), LainSurfaces
+                                 (PLAN-3d-widget.md); src/test: AvatarParityTest vs tests/avatar-golden.ts
 relay/                           Gun relay + registrar + moderation + media service (Node)
 tests/db.e2e.ts                  end-to-end test of src/db against a real relay (npm run test:db)
+tests/avatar-golden.ts           writes the avatar motion golden the native parity test checks
 tools/wired-bot.ts               "bob", a bot account to talk to (npm run bot)
 docs/                            DB-LAYER.md (API guide), PLAN-gundb-and-lain-000.md, this file
 
@@ -22,13 +30,14 @@ src/
   features/                      one folder per screen; each owns its components and styles
     auth/       AuthScreen, SignalCard
     feed/       FeedScreen (recent | archive), Composer, PostCard, Decay (posts fade over their month), MediaGrid, LinkCard
-    lain/       LainScreen, LainProvider (model + chat state), LainLog, AvatarScene (Three.js; jaw + lip shapes),
-                idle (body language), mouth (voice-timed jaw/lip track), digest ("what did I miss?")
+    lain/       LainScreen, LainProvider (model + chat state), LainLog, AvatarScene (Three.js), face (jaw + lips),
+                idle (body language), mouth (voice-timed jaw/lip track), digest ("what did I miss?"),
+                brain (one turn: tools, memory, approvals; shared with the panel), headless (panel requests)
       assistant/  Lain as an assistant (PLAN-assistant.md): agent (tool loop), tools, protocol (CALL parser),
                 context (system prompt, morning brief), notices (reminders + brief notifications), when (times)
     friends/    FriendsScreen, ConversationRow, FriendRow
     messages/   ChatScreen, ChatComposer, MessageBubble, DmMediaTile, useChatActions (menus)
-    settings/   SettingsScreen, SettingRows, LainPreferences, AssistantPreferences (assistant, brief, memory)
+    settings/   SettingsScreen, SettingRows, LainPreferences, AssistantPreferences (assistant, wallpaper, widget, brief, memory)
 
   ui/                            shared building blocks, no data access except AvatarFace and OnlineDot
     Brand, Button, Eyebrow, Header, TabBar, ScreenTitle, ScreenScroll, SendButton, AvatarFace, OnlineDot

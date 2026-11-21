@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Small widget: Lain fills the card, the mic sits on top. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@+id/lain_widget_root"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/lain_widget_bg"
+  android:backgroundTint="#FF171025"
+  android:clipToOutline="true">
+
+  <ImageView
+    android:id="@+id/lain_still"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:scaleType="centerCrop"
+    android:contentDescription="Lain" />
+
+  <ViewFlipper
+    android:id="@+id/lain_talk"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:autoStart="true"
+    android:flipInterval="130"
+    android:visibility="gone">
+    <ImageView android:id="@+id/lain_talk0" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" />
+    <ImageView android:id="@+id/lain_talk1" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" />
+    <ImageView android:id="@+id/lain_talk2" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" />
+    <ImageView android:id="@+id/lain_talk3" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" />
+  </ViewFlipper>
+
+  <TextView
+    android:id="@+id/lain_status"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_gravity="top|start"
+    android:layout_margin="12dp"
+    android:fontFamily="monospace"
+    android:letterSpacing="0.16"
+    android:text="LAIN"
+    android:textColor="#FF59F3FF"
+    android:textSize="9sp"
+    android:textStyle="bold" />
+
+  <ImageView
+    android:id="@+id/lain_mic"
+    android:layout_width="40dp"
+    android:layout_height="40dp"
+    android:layout_gravity="bottom|end"
+    android:layout_margin="10dp"
+    android:background="@drawable/lain_widget_mic"
+    android:backgroundTint="#FF59F3FF"
+    android:contentDescription="Talk to Lain"
+    android:padding="9dp"
+    android:src="@drawable/lain_widget_mic_icon"
+    android:tint="#FF171025" />
+</FrameLayout>

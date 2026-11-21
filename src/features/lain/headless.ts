@@ -1,0 +1,46 @@
+// Lain answering from outside the app (docs/PLAN-3d-widget.md §2): the assistant panel over other
+// apps, which the widget and the wallpaper open too. The native side (LainCore.ask) sends each
+// request here, starting the JS runtime first if the app isn't running, so it needs no screen:
+// it is imported by index.js before the app itself. The conversation is the same as the Lain tab's
+// (brain.ts) and is saved to the same chat, so it shows up there.
+import { LainAi } from '../../../modules/lain-ai/src';
+import { getDb, initDb, type LainDb, type Settings } from '../../db/native';
+import { errorMessage } from '../../lib/alerts';
+import { CHAT_ID, converse, systemPromptFor } from './brain';
+
+let started = false;
+
+async function database(): Promise<LainDb> {
+  try { return getDb(); } catch { return initDb(); }
+}
+
+async function handle(id: string, text: string, locked: boolean) {
+  const reply = (answer: string, pending: string | null = null, ran: string[] = []) => LainAi?.coreReply?.(id, answer, pending, ran);
+  try {
+    const db = await database();
+    if (!db.session) { reply('Open Lain IO and sign in first, then I can help from here.'); return; }
+    const settings = (db.settings.get() ?? {}) as Settings;
+    const save = (role: 'you' | 'lain', line: string) => db.lain.addChatMessage(CHAT_ID, role, line).catch((e) => console.warn('[Lain] could not save message', e));
+    void save('you', text);
+    const base = LainAi?.getBasePrompt?.() ?? '';
+    const recent = (await db.lain.listChat(CHAT_ID).catch(() => [])).slice(-6);
+    const turn = await converse(text, {
+      env: { db, settings, now: Date.now(), locked },
+      systemPrompt: () => systemPromptFor(db, settings, base, recent),
+    });
+    void save('lain', turn.answer);
+    reply(turn.answer, turn.pending?.question ?? null, turn.ran);
+  } catch (failure) {
+    reply(errorMessage(failure, 'Lain could not answer right now.').slice(0, 180));
+  }
+}
+
+/** Registers the handler once per JS runtime and tells the native side it can send requests. */
+export function startHeadlessBrain() {
+  if (started || !LainAi?.coreAttach) return;
+  started = true;
+  LainAi.addListener('onCoreRequest', ({ id, text, locked }: { id: string; text: string; locked: boolean }) => { void handle(id, text, Boolean(locked)); });
+  LainAi.coreAttach();
+}
+
+startHeadlessBrain();

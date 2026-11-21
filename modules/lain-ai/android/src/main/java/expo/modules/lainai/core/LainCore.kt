@@ -1,0 +1,446 @@
+package expo.modules.lainai.core
+
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.util.Log
+import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Contents
+import com.google.ai.edge.litertlm.Conversation
+import com.google.ai.edge.litertlm.ConversationConfig
+import com.google.ai.edge.litertlm.Engine
+import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.SamplerConfig
+import expo.modules.lainai.LainVoice
+import expo.modules.lainai.VOICE_ARCHIVE_ROOT
+import expo.modules.lainai.avatar.AvatarActivity
+import expo.modules.lainai.avatar.AvatarFeed
+import expo.modules.lainai.speakableText
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import java.io.File
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArraySet
+
+private const val TAG = "LainCore"
+internal const val CORE_PREFS = "lain_ai"
+internal const val PREF_AUTO_LOAD = "autoLoad"
+internal const val PREF_VOICE_EFFECT = "voiceEffect"
+private const val PREF_LAST_PATH = "lastModelPath"
+private const val PREF_LAST_PROMPT = "lastSystemPrompt"
+private const val PREF_BASE_PROMPT = "basePrompt"
+private const val PREF_KEEP_WARM = "keepWarmMinutes"
+/** Used when JS passes no prompt (older bundles). The JS model registry normally supplies one per model. */
+private const val DEFAULT_SYSTEM_PROMPT = "You are Lain Iwakura from Serial Experiments Lain. Speak softly and plainly, with quiet curiosity, the way you would in a dim room late at night. Answer in one to three short sentences. Prefer commas and pauses over exclamation marks. Your replies are read aloud, so never use emoji, markdown, lists or headings. Do not claim to be a real person."
+
+/** Who asked for speech recognition: results go back to them only. */
+enum class Owner { APP, OVERLAY }
+
+/** What the overlay and widget show (docs/PLAN-3d-widget.md, phase 2). */
+data class CoreState(
+  val heard: String = "",
+  val reply: String = "",
+  /** The question Lain asked before acting (post, message), or null. */
+  val pending: String? = null,
+  val error: String = "",
+)
+
+/** A reply from the JS brain to a request made outside the app. */
+data class CoreReply(val answer: String, val pending: String?, val ran: List<String>)
+
+/**
+ * Lain's model, voice and microphone, for the whole process (docs/PLAN-3d-widget.md, phase 2).
+ * The React module (LainAiModule), the overlay and the wallpaper all use this one instance, so the
+ * model stays loaded across them and the services can use it while the app isn't open.
+ */
+object LainCore {
+  private lateinit var app: Context
+  private val main = Handler(Looper.getMainLooper())
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+  fun init(context: Context) {
+    if (!::app.isInitialized) app = context.applicationContext
+    AvatarFeed.driven = LainVoice.isInstalled(voiceDir())
+    expo.modules.lainai.surfaces.LainSurfaces.install(app)
+  }
+  val context: Context get() = app
+
+  // ---------------- events ----------------
+
+  /** Receives every event; [owner] is set on speech results, so each goes to whoever listened. */
+  fun interface Listener { fun onEvent(name: String, body: Map<String, Any?>, owner: Owner?) }
+  private val listeners = CopyOnWriteArraySet<Listener>()
+  fun addListener(l: Listener) { listeners += l }
+  fun removeListener(l: Listener) { listeners -= l }
+
+  private val stateListeners = CopyOnWriteArraySet<(CoreState) -> Unit>()
+  @Volatile var state = CoreState(); private set
+  fun onState(l: (CoreState) -> Unit): () -> Unit { stateListeners += l; return { stateListeners -= l } }
+  fun updateState(change: (CoreState) -> CoreState) {
+    state = change(state)
+    val s = state
+    main.post { stateListeners.forEach { it(s) } }
+  }
+
+  /** True while the brain is working on a request (shown as "thinking"). */
+  @Volatile private var thinking = false
+  @Volatile private var speechOwner: Owner? = null
+
+  internal fun emit(name: String, body: Map<String, Any?>, owner: Owner? = null) {
+    when (name) {
+      "onVoiceMouth" -> {
+        val open = (body["open"] as? String)?.split(',')?.mapNotNull { it.toIntOrNull() }?.toIntArray()
+        val shape = (body["shape"] as? String)?.split(',')?.mapNotNull { it.toIntOrNull() }?.toIntArray()
+        val at = (body["at"] as? Number)?.toDouble()
+        val step = (body["step"] as? Number)?.toDouble()
+        if (open != null && at != null && step != null) AvatarFeed.mouth.push(at, step, open, shape)
+      }
+      "onSpeechDone" -> AvatarFeed.mouth.clear()
+      "onSpeechState" -> AvatarFeed.activity = when (body["state"]) {
+        "listening" -> AvatarActivity.LISTENING
+        "processing" -> AvatarActivity.LISTENING
+        "speaking" -> AvatarActivity.SPEAKING
+        else -> if (thinking) AvatarActivity.THINKING else AvatarActivity.IDLE
+      }
+    }
+    listeners.forEach { runCatching { it.onEvent(name, body, owner) }.onFailure { e -> Log.w(TAG, "listener failed on $name", e) } }
+  }
+
+  /** The app reports its own status (LainProvider), so every avatar shows the same thing. */
+  fun setAppActivity(status: String) {
+    thinking = status == "thinking"
+    AvatarFeed.activity = when (status) {
+      "thinking", "loading" -> AvatarActivity.THINKING
+      "listening", "processing" -> AvatarActivity.LISTENING
+      "speaking" -> AvatarActivity.SPEAKING
+      "error" -> AvatarActivity.ERROR
+      else -> AvatarActivity.IDLE
+    }
+  }
+
+  // ---------------- the model ----------------
+
+  private var engine: Engine? = null
+  private var conversation: Conversation? = null
+  @Volatile var loadedBackend: String? = null; private set
+  @Volatile var loadedPath: String? = null; private set
+  val isLoaded get() = conversation != null
+  /** One generation, load or reset at a time: the conversation isn't safe to share. */
+  private val model = Mutex()
+  private var unloadJob: Job? = null
+
+  fun prefs() = app.getSharedPreferences(CORE_PREFS, Context.MODE_PRIVATE)
+
+  private fun conversationConfig(systemPrompt: String?) = ConversationConfig(
+    systemInstruction = Contents.of(systemPrompt?.takeIf { it.isNotBlank() } ?: DEFAULT_SYSTEM_PROMPT),
+    samplerConfig = SamplerConfig(topK = 40, topP = 0.9, temperature = 0.8),
+  )
+
+  suspend fun load(modelPath: String, systemPrompt: String?): String = model.withLock { loadLocked(modelPath, systemPrompt) }
+
+  private suspend fun loadLocked(modelPath: String, systemPrompt: String?): String = withContext(Dispatchers.IO) {
+    closeLocked()
+    prefs().edit().putBoolean(PREF_AUTO_LOAD, false).commit()
+    val file = File(modelPath)
+    require(file.exists() && file.length() > 0L) { "The model has not finished downloading." }
+    // LiteRT caches compiled GPU programs and weights per model path. Key the cache by the file's
+    // identity too, or a replaced file (an update, a sideloaded test build) runs the OLD weights.
+    val cacheRoot = File(app.cacheDir, "litert")
+    val cacheKey = "${file.nameWithoutExtension}-${file.length()}-${file.lastModified()}"
+    cacheRoot.listFiles()?.filter { it.name.startsWith("${file.nameWithoutExtension}-") && it.name != cacheKey }?.forEach { it.deleteRecursively() }
+    val cache = File(cacheRoot, cacheKey).apply { mkdirs() }.absolutePath
+    val config = conversationConfig(systemPrompt)
+    // A backend only counts once a conversation exists: an engine can "initialize" on the GPU
+    // and still be unusable (e.g. ops the GPU delegate doesn't support), so that falls back too.
+    fun start(backend: Backend): Pair<Engine, Conversation> {
+      val candidate = Engine(EngineConfig(modelPath = file.absolutePath, backend = backend, cacheDir = cache))
+      try {
+        candidate.initialize()
+        return candidate to candidate.createConversation(config)
+      } catch (error: Throwable) {
+        runCatching { candidate.close() }
+        throw error
+      }
+    }
+    var gpuError: Throwable? = null
+    val started = try {
+      start(Backend.GPU())
+    } catch (error: Throwable) {
+      gpuError = error
+      Log.w(TAG, "GPU backend failed for ${file.name}; trying CPU.", error)
+      val memory = android.app.ActivityManager.MemoryInfo()
+      (app.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(memory)
+      if (memory.availMem < 1_500_000_000L) {
+        throw IllegalStateException("The GPU backend could not start and this phone has too little free memory for CPU inference. Close other apps and retry, or use a phone with more memory.", gpuError)
+      }
+      try { start(Backend.CPU()) } catch (cpuError: Throwable) { cpuError.addSuppressed(error); throw cpuError }
+    }
+    engine = started.first
+    conversation = started.second
+    loadedBackend = if (gpuError == null) "GPU" else "CPU"
+    loadedPath = file.absolutePath
+    prefs().edit().putBoolean(PREF_AUTO_LOAD, true).putString(PREF_LAST_PATH, file.absolutePath).putString(PREF_LAST_PROMPT, systemPrompt ?: "").apply()
+    if (LainVoice.isInstalled(voiceDir())) voice().prewarm()
+    loadedBackend!!
+  }
+
+  /**
+   * Loads the model the user last used if it isn't in memory (the keep-warm timer freed it, or
+   * the process was started by the assistant). False when there is nothing to load.
+   */
+  suspend fun ensureLoaded(): Boolean {
+    if (conversation != null) return true
+    return model.withLock {
+      if (conversation != null) return@withLock true
+      val p = prefs()
+      val path = p.getString(PREF_LAST_PATH, null)
+      if (!p.getBoolean(PREF_AUTO_LOAD, false) || path == null || !File(path).isFile) return@withLock false
+      Log.i(TAG, "Loading ${File(path).name} for a request from outside the app")
+      loadLocked(path, p.getString(PREF_LAST_PROMPT, null))
+      true
+    }
+  }
+
+  suspend fun generate(prompt: String): String {
+    cancelUnload()
+    if (!ensureLoaded()) throw IllegalStateException("Load the Lain model before sending a message.")
+    return model.withLock {
+      withContext(Dispatchers.IO) {
+        val active = conversation ?: throw IllegalStateException("Load the Lain model before sending a message.")
+        val answer = StringBuilder()
+        active.sendMessageAsync(prompt).collect { message -> answer.append(message.toString()) }
+        answer.toString().trim()
+      }
+    }.also { scheduleUnload() }
+  }
+
+  /** A fresh conversation on the loaded engine with a new system prompt. Cheap: the weights stay. */
+  suspend fun reset(systemPrompt: String) = model.withLock {
+    withContext(Dispatchers.IO) {
+      val active = engine ?: throw IllegalStateException("Load the Lain model first.")
+      conversation?.close()
+      conversation = null
+      conversation = active.createConversation(conversationConfig(systemPrompt))
+      prefs().edit().putString(PREF_LAST_PROMPT, systemPrompt).apply()
+    }
+  }
+
+  suspend fun unload(forget: Boolean) = model.withLock {
+    withContext(Dispatchers.IO) { closeLocked() }
+    if (forget) prefs().edit().putBoolean(PREF_AUTO_LOAD, false).apply()
+  }
+
+  fun closeIfLoaded(path: String) = scope.launch { model.withLock { if (loadedPath == path) closeLocked() } }
+
+  private fun closeLocked() {
+    loadedBackend = null
+    loadedPath = null
+    conversation?.close()
+    conversation = null
+    engine?.close()
+    engine = null
+  }
+
+  /** Minutes the model stays loaded after the last use; 0 = always (the default). */
+  var keepWarmMinutes: Int
+    get() = prefs().getInt(PREF_KEEP_WARM, 0)
+    set(value) { prefs().edit().putInt(PREF_KEEP_WARM, value).apply(); scheduleUnload() }
+
+  private fun cancelUnload() { unloadJob?.cancel(); unloadJob = null }
+  private fun scheduleUnload() {
+    cancelUnload()
+    val minutes = keepWarmMinutes
+    if (minutes <= 0) return
+    unloadJob = scope.launch {
+      delay(minutes * 60_000L)
+      // Freed only while nobody is using her; ensureLoaded() brings her back on the next request.
+      model.withLock { if (conversation != null) { Log.i(TAG, "Unloading the model after $minutes idle minutes"); closeLocked() } }
+    }
+  }
+
+  /** The persona the app's chosen model uses (for requests made while the app isn't running). */
+  var basePrompt: String?
+    get() = prefs().getString(PREF_BASE_PROMPT, null)
+    set(value) { prefs().edit().putString(PREF_BASE_PROMPT, value).apply() }
+
+  // ---------------- voice out ----------------
+
+  private var voice: LainVoice? = null
+  private var textToSpeech: TextToSpeech? = null
+  private var ttsReady = false
+
+  fun voiceDir(): File = File(app.filesDir, "voices/$VOICE_ARCHIVE_ROOT")
+  fun voiceEffect(): String = prefs().getString(PREF_VOICE_EFFECT, "wired") ?: "wired"
+  internal fun voice(): LainVoice = voice ?: LainVoice(voiceDir()) { name, body -> emit(name, body) }.also { voice = it }
+  /** After the voice was (re)installed. */
+  fun resetVoice() { voice?.release(); voice = null; AvatarFeed.driven = LainVoice.isInstalled(voiceDir()); voice().prewarm() }
+
+  /** Speaks [reply] with her neural voice, or the phone's offline voice until that is installed. Main thread. */
+  fun speak(reply: String) {
+    val text = speakableText(reply)
+    AvatarFeed.driven = LainVoice.isInstalled(voiceDir())
+    if (text.isEmpty()) {
+      emit("onSpeechDone", mapOf("done" to true))
+      emit("onSpeechState", mapOf("state" to "idle"))
+    } else if (AvatarFeed.driven) {
+      voice().speak(text, wired = voiceEffect() == "wired")
+    } else if (!ttsReady) {
+      textToSpeech = TextToSpeech(app) { status ->
+        ttsReady = status == TextToSpeech.SUCCESS
+        if (!ttsReady) return@TextToSpeech
+        val desiredLanguage = Locale.getDefault().language
+        val offlineVoice = textToSpeech?.voices?.firstOrNull { !it.isNetworkConnectionRequired && it.locale.language == desiredLanguage }
+        if (offlineVoice == null) {
+          emit("onSpeechError", mapOf("message" to "Install an offline text-to-speech voice in Android settings to hear Lain's replies."))
+          emit("onSpeechState", mapOf("state" to "idle"))
+          return@TextToSpeech
+        }
+        textToSpeech?.voice = offlineVoice
+        // Until her own voice is downloaded: a little higher and slower, closer to her quiet delivery.
+        textToSpeech?.setPitch(1.08f)
+        textToSpeech?.setSpeechRate(0.88f)
+        textToSpeech?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+          override fun onStart(utteranceId: String?) { emit("onSpeechState", mapOf("state" to "speaking")) }
+          override fun onDone(utteranceId: String?) {
+            emit("onSpeechDone", mapOf("done" to true))
+            emit("onSpeechState", mapOf("state" to "idle"))
+          }
+          @Deprecated("Deprecated in Java")
+          override fun onError(utteranceId: String?) { emit("onSpeechState", mapOf("state" to "idle")) }
+        })
+        textToSpeech?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "lain-${System.currentTimeMillis()}")
+      }
+    } else {
+      textToSpeech?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "lain-${System.currentTimeMillis()}")
+    }
+  }
+
+  fun stopSpeaking() {
+    voice?.stop()
+    textToSpeech?.stop()
+  }
+
+  // ---------------- voice in ----------------
+
+  private var recognizer: SpeechRecognizer? = null
+
+  /** Main thread. Results (and partial results, for the overlay) go to [owner]'s listeners. */
+  fun startListening(owner: Owner) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !SpeechRecognizer.isOnDeviceRecognitionAvailable(app)) {
+      throw IllegalStateException("This Android device does not provide on-device speech recognition. You can still chat by typing.")
+    }
+    stopSpeaking()
+    recognizer?.destroy()
+    speechOwner = owner
+    recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(app).apply {
+      setRecognitionListener(object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) { emit("onSpeechState", mapOf("state" to "listening"), owner) }
+        override fun onBeginningOfSpeech() {}
+        override fun onRmsChanged(rmsdB: Float) {}
+        override fun onBufferReceived(buffer: ByteArray?) {}
+        override fun onEndOfSpeech() { emit("onSpeechState", mapOf("state" to "processing"), owner) }
+        override fun onError(error: Int) {
+          // 7 = no match, 6 = speech timeout: nothing was said.
+          val message = if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) "" else "Speech recognition stopped (code $error)."
+          emit("onSpeechError", mapOf("message" to message, "code" to error), owner)
+          emit("onSpeechState", mapOf("state" to "idle"), owner)
+        }
+        override fun onResults(results: Bundle?) {
+          val transcript = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+          emit("onSpeechResult", mapOf("text" to transcript), owner)
+          emit("onSpeechState", mapOf("state" to "idle"), owner)
+        }
+        override fun onPartialResults(partialResults: Bundle?) {
+          val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+          if (partial.isNotBlank()) emit("onSpeechPartial", mapOf("text" to partial), owner)
+        }
+        override fun onEvent(eventType: Int, params: Bundle?) {}
+      })
+      startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+        putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, owner == Owner.OVERLAY)
+      })
+    }
+  }
+
+  fun stopListening() { recognizer?.stopListening() }
+  fun cancelListening() { recognizer?.cancel(); recognizer?.destroy(); recognizer = null }
+
+  // ---------------- the JS brain (requests from outside the app) ----------------
+
+  /** Set when the JS bundle has registered its handler (src/features/lain/headless.ts). */
+  @Volatile var brainReady = false
+    internal set
+  private val waiting = ConcurrentHashMap<String, CompletableDeferred<CoreReply>>()
+
+  /**
+   * Runs [text] through the app's brain (tool loop, memory, approvals) and returns her answer.
+   * Starts the JS runtime if the app isn't running. [locked]: the phone is locked, so tools that
+   * act as the user or read private data refuse.
+   */
+  suspend fun ask(text: String, locked: Boolean): CoreReply {
+    cancelUnload()
+    thinking = true
+    AvatarFeed.activity = AvatarActivity.THINKING
+    updateState { it.copy(heard = text, reply = "", pending = null, error = "") }
+    try {
+      wakeBrain()
+      withTimeout(30_000) { while (!brainReady) delay(100) }
+      val id = UUID.randomUUID().toString()
+      val reply = CompletableDeferred<CoreReply>()
+      waiting[id] = reply
+      emit("onCoreRequest", mapOf("id" to id, "text" to text, "locked" to locked))
+      val answer = try { withTimeout(180_000) { reply.await() } } finally { waiting.remove(id) }
+      updateState { it.copy(reply = answer.answer, pending = answer.pending) }
+      return answer
+    } catch (error: Throwable) {
+      val message = if (error is kotlinx.coroutines.TimeoutCancellationException) "Lain didn't answer in time." else (error.message ?: "Lain could not answer right now.")
+      updateState { it.copy(error = message) }
+      throw error
+    } finally {
+      thinking = false
+      if (AvatarFeed.activity == AvatarActivity.THINKING) AvatarFeed.activity = AvatarActivity.IDLE
+    }
+  }
+
+  /** From JS: the answer to request [id]. */
+  fun reply(id: String, answer: String, pending: String?, ran: List<String>) {
+    waiting[id]?.complete(CoreReply(answer, pending, ran))
+  }
+
+  /** Starts React Native without an activity, so its JS (and the brain) runs. */
+  private suspend fun wakeBrain() {
+    if (brainReady) return
+    withContext(Dispatchers.Main) {
+      // ReactApplication.reactHost.start(), by reflection: this module doesn't compile against React Native.
+      try {
+        val host = app.javaClass.getMethod("getReactHost").invoke(app)
+        if (host == null) Log.w(TAG, "No React host; the brain can't start outside the app")
+        else { Log.i(TAG, "Starting the JS runtime for a request from outside the app"); host.javaClass.getMethod("start").invoke(host) }
+      } catch (error: Throwable) {
+        Log.w(TAG, "Could not start the JS runtime", error)
+      }
+    }
+  }
+}

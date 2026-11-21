@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="lain_wallpaper_label">Lain</string>
+  <string name="lain_wallpaper_description">Lain on your home screen. Double-tap her to talk.</string>
+  <string name="lain_wallpaper_author">Lain IO</string>
+  <string name="lain_widget_label">Lain</string>
+  <string name="lain_widget_description">Lain, her last reply and your next reminder. Tap the mic to talk.</string>
+  <string name="lain_assistant_label">Lain</string>
+</resources>
