@@ -31,13 +31,18 @@ private const val NOTICE_PREFS = "lain_notices"
 private const val CHANNEL_ID = "lain"
 private const val EXTRA_NOTICE_ID = "lainNoticeId"
 
-/** A notification Lain shows at a set time. `daily` re-arms it for the same time tomorrow. */
-data class Notice(val id: String, val at: Long, val title: String, val body: String, val url: String, val daily: Boolean) {
-  fun toJson(): String = JSONObject().put("id", id).put("at", at).put("title", title).put("body", body).put("url", url).put("daily", daily).toString()
+/**
+ * A notification Lain shows at a set time. `daily` re-arms it for the same time tomorrow; `repeat`
+ * (daily, weekdays, weekends, weekly) re-arms it by that rule, so repeating reminders keep going
+ * while the app is closed.
+ */
+data class Notice(val id: String, val at: Long, val title: String, val body: String, val url: String, val daily: Boolean, val repeat: String? = null) {
+  val repeats get() = daily || repeat != null
+  fun toJson(): String = JSONObject().put("id", id).put("at", at).put("title", title).put("body", body).put("url", url).put("daily", daily).put("repeat", repeat ?: JSONObject.NULL).toString()
   companion object {
     fun fromJson(raw: String): Notice? = runCatching {
       val o = JSONObject(raw)
-      Notice(o.getString("id"), o.getLong("at"), o.getString("title"), o.getString("body"), o.getString("url"), o.optBoolean("daily"))
+      Notice(o.getString("id"), o.getLong("at"), o.getString("title"), o.getString("body"), o.getString("url"), o.optBoolean("daily"), o.optString("repeat").takeIf { it.isNotBlank() && it != "null" })
     }.getOrNull()
   }
 }
@@ -141,7 +146,7 @@ object LainAssistant {
     for (n in list(context)) {
       when {
         n.at > now -> arm(context, n)
-        n.daily -> schedule(context, n.copy(at = nextDaily(n.at, now)))
+        n.repeats -> schedule(context, n.copy(at = next(n, now)))
         // Missed while the phone was off: show it now rather than never.
         else -> fire(context, n.id)
       }
@@ -153,7 +158,7 @@ object LainAssistant {
     // A silent job, not a notification: Do Not Disturb "for 2 hours" ends here.
     if (id == PhoneControl.DND_OFF) { PhoneControl.endDnd(context); prefs(context).edit().remove(id).apply(); return }
     show(context, notice)
-    if (notice.daily) schedule(context, notice.copy(at = nextDaily(notice.at, System.currentTimeMillis())))
+    if (notice.repeats) schedule(context, notice.copy(at = next(notice, System.currentTimeMillis())))
     else prefs(context).edit().remove(id).apply()
   }
 
@@ -162,10 +167,23 @@ object LainAssistant {
     return manager?.areNotificationsEnabled() ?: false
   }
 
-  private fun nextDaily(at: Long, now: Long): Long {
-    var next = at
-    while (next <= now) next += 86_400_000L
-    return next
+  /** The notice's next time after [now], by its rule (calendar days, so the clock time survives DST). */
+  private fun next(n: Notice, now: Long): Long {
+    val rule = n.repeat ?: "daily"
+    val c = java.util.Calendar.getInstance().apply { timeInMillis = n.at }
+    val weekday = c.get(java.util.Calendar.DAY_OF_WEEK)
+    repeat(800) {
+      val day = c.get(java.util.Calendar.DAY_OF_WEEK)
+      val fits = when (rule) {
+        "weekdays" -> day in java.util.Calendar.MONDAY..java.util.Calendar.FRIDAY
+        "weekends" -> day == java.util.Calendar.SATURDAY || day == java.util.Calendar.SUNDAY
+        "weekly" -> day == weekday
+        else -> true
+      }
+      if (fits && c.timeInMillis > now) return c.timeInMillis
+      c.add(java.util.Calendar.DAY_OF_MONTH, 1)
+    }
+    return n.at + 86_400_000L
   }
 
   private fun arm(context: Context, notice: Notice) {

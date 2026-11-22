@@ -46,7 +46,8 @@ type LainAiNative = {
   /** Needs READ_CALENDAR. */
   calendarEvents?(fromMs: number, toMs: number): Promise<CalendarEvent[]>;
   /** Replaces any notice with the same id. `url` (lainio://…) opens when it's tapped. */
-  scheduleNotice?(id: string, atMs: number, title: string, body: string, url: string, daily: boolean): boolean;
+  /** `repeat` (daily, weekdays, weekends, weekly): it re-arms itself after each time. */
+  scheduleNotice?(id: string, atMs: number, title: string, body: string, url: string, daily: boolean, repeat?: string | null): boolean;
   cancelNotice?(id: string): boolean;
   listNotices?(): Array<{ id: string; at: number; title: string; body?: string; daily: boolean }>;
   getAssistantStatus?(): { isDefault: boolean; canNotify: boolean };
@@ -92,6 +93,16 @@ type LainAiNative = {
   clockAction?(action: string): Promise<boolean>;
   /** The phone's last rough location (needs ACCESS_COARSE_LOCATION), or null. */
   lastLocation?(): Promise<{ lat: number; lon: number; age: number } | null>;
+  battery?(): { percent: number; charging: boolean; minutesToFull: number | null; batterySaver: boolean };
+  /** The next alarm in any clock app (epoch ms), or null. */
+  nextAlarm?(): number | null;
+  /** Needs notification access. */
+  nowPlaying?(): Promise<{ title: string; artist: string | null; album: string | null; app: string; playing: boolean } | null>;
+  /** wifi, internet, bluetooth, nfc, airplane, location, hotspot, battery, display, sound. */
+  settingsPanel?(what: string): Promise<boolean>;
+  openUrl?(url: string): Promise<boolean>;
+  /** Shares text to that app's own chat picker (false when it isn't installed), or to any app. */
+  shareText?(packageName: string | null, text: string): Promise<boolean>;
   // ---- Notifications (notify/LainNotifications.kt) ----
   notificationAccess?(): boolean;
   openNotificationAccess?(): Promise<boolean>;

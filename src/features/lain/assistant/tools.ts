@@ -3,12 +3,12 @@
 // straight away: Lain asks, and they run only after a yes.
 import { PermissionsAndroid, Platform } from 'react-native';
 import { LainAi } from '../../../../modules/lain-ai/src';
-import type { LainDb, Settings } from '../../../db/native';
+import { listName, type LainDb, type Settings } from '../../../db/native';
 import { catchUpSince, markCaughtUp, newSignals } from '../digest';
 import { calculate, convert, formatNumber } from './calc';
-import { forecast, geocode, wikipedia, type Place } from './knowledge';
-import { scheduleReminder } from './notices';
-import { hhmm, nowText, parseClock, parseWhen, spokenWhen, startOfDay } from './when';
+import { define, forecast, geocode, sunTimes, timeIn, wikipedia, type Place } from './knowledge';
+import { reminderNext, scheduleReminder } from './notices';
+import { hhmm, nextOccurrence, nowText, parseClock, parseRepeat, parseWhen, repeatLabel, spokenWhen, startOfDay } from './when';
 
 /** `locked`: the request came from the assistant panel over the lock screen (docs/PLAN-3d-widget.md §3). */
 export type ToolEnv = { db: LainDb; settings: Settings; now: number; locked?: boolean };
@@ -64,6 +64,16 @@ async function resolveUser(env: ToolEnv, raw: unknown): Promise<{ pub: string; u
   return { pub, username };
 }
 
+/**
+ * The synced reminders. They arrive from the database in the background; when the app was closed
+ * (the panel woke it), give them a moment.
+ */
+async function settledReminders(env: ToolEnv) {
+  let list = env.db.lain.listReminders();
+  for (let i = 0; i < 10 && !list.length; i++) { await new Promise((r) => setTimeout(r, 150)); list = env.db.lain.listReminders(); }
+  return list;
+}
+
 /** Today's (or tomorrow's) calendar and reminders, as short lines. Shared with the morning brief. */
 export async function dayPlan(env: ToolEnv, offsetDays = 0): Promise<{ day: string; events: string[]; reminders: string[]; calendar: 'ok' | 'off' | 'unavailable' }> {
   const from = startOfDay(env.now) + offsetDays * 86_400_000;
@@ -71,10 +81,9 @@ export async function dayPlan(env: ToolEnv, offsetDays = 0): Promise<{ day: stri
   const day = new Date(from).toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long' });
   // Reminders arrive from the database in the background; when the app was closed (the panel woke
   // it), give them a moment, and fall back to the ones scheduled on this phone.
-  let saved = env.db.lain.listReminders();
-  for (let i = 0; i < 10 && !saved.length; i++) { await new Promise((r) => setTimeout(r, 150)); saved = env.db.lain.listReminders(); }
+  const saved = (await settledReminders(env)).map((r) => ({ at: nextOccurrence(r.at, r.repeat, from - 1), text: r.text }));
   const scheduled = saved.length ? [] : (LainAi?.listNotices?.() ?? []).filter((n) => n.id.startsWith('r:')).map((n) => ({ at: n.at, text: n.body || n.title }));
-  const reminders = [...saved, ...scheduled].filter((r) => r.at >= from && r.at < to && r.text).map((r) => `${hhmm(r.at)} ${r.text}`);
+  const reminders = [...saved, ...scheduled].filter((r) => r.at >= from && r.at < to && r.text).sort((a, b) => a.at - b.at).map((r) => `${hhmm(r.at)} ${r.text}`);
   let events: string[] = [];
   let calendar: 'ok' | 'off' | 'unavailable' = 'unavailable';
   if (LainAi?.calendarEvents) {
@@ -112,17 +121,56 @@ const TOOL_LIST: Tool[] = [
   },
   {
     name: 'remind_me',
-    usage: '{"text": text, "time": "YYYY-MM-DD HH:MM" or "HH:MM"} or {"text": text, "in_minutes": number}: you notify the user then',
+    usage: '{"text": text, "time": "YYYY-MM-DD HH:MM" or "HH:MM", "repeat"?: "daily" | "weekdays" | "weekends" | "weekly"} or {"text": text, "in_minutes": number}: you notify the user then (and again by "repeat")',
     async run(args, env) {
       const what = text(args.text ?? args.reminder, 300);
       if (!what) throw new Error('What should I remind them of?');
-      const at = parseWhen({ time: args.time ?? args.at ?? args.when, in_minutes: args.in_minutes }, env.now);
+      const repeat = parseRepeat(args.repeat ?? args.every ?? args.recurring);
+      let at = parseWhen({ time: args.time ?? args.at ?? args.when, in_minutes: args.in_minutes }, env.now);
       if (!at) throw new Error('When? Give a time.');
+      // "every Monday at 8": the first Monday at 8 from now.
+      if (repeat === 'weekly' && typeof (args.day ?? args.weekday) === 'string') {
+        const want = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'].indexOf(String(args.day ?? args.weekday).toLowerCase());
+        if (want >= 0) { const d = new Date(at); while (d.getDay() !== want || d.getTime() <= env.now) d.setDate(d.getDate() + 1); at = d.getTime(); }
+      }
+      if (repeat) at = nextOccurrence(at, repeat, env.now - 1);
       if (at <= env.now) throw new Error('That time has already passed.');
-      const reminder = await env.db.lain.addReminder({ text: what, at });
+      const reminder = await env.db.lain.addReminder({ text: what, at, ...(repeat ? { repeat } : {}) });
       const notify = await allowNotifications();
       scheduleReminder(reminder);
-      return { saved: true, reminder: what, when: spokenWhen(at, env.now), ...(notify ? {} : { warning: 'notifications are off for Lain IO, so it will only show in the app' }) };
+      return {
+        saved: true, reminder: what, when: spokenWhen(at, env.now), ...(repeat ? { repeats: repeatLabel(repeat, at) } : {}),
+        ...(notify ? {} : { warning: 'notifications are off for Lain IO, so it will only show in the app' }),
+      };
+    },
+  },
+  {
+    name: 'my_reminders',
+    usage: '{}: the user\'s upcoming reminders',
+    async run(_args, env) {
+      unlocked(env);
+      const list = (await settledReminders(env)).map((r) => ({ r, next: reminderNext(r, env.now) })).filter((x) => x.next > env.now).sort((a, b) => a.next - b.next);
+      if (!list.length) return { reminders: 'none' };
+      return { reminders: list.slice(0, 10).map(({ r, next }) => `${spokenWhen(next, env.now)}: ${r.text}${r.repeat ? ` (${repeatLabel(r.repeat, r.at)})` : ''}`) };
+    },
+  },
+  {
+    name: 'cancel_reminder',
+    usage: '{"text": words from the reminder}: delete the reminder that matches',
+    async run(args, env) {
+      unlocked(env);
+      const wanted = words(text(args.text ?? args.reminder ?? args.what, 300));
+      const list = await settledReminders(env);
+      let best: { id: string; text: string; score: number } | null = null;
+      for (const r of list) {
+        const have = words(r.text);
+        const score = [...wanted].filter((w) => have.has(w)).length / Math.max(1, Math.min(wanted.size, have.size));
+        if (!best || score > best.score) best = { id: r.id, text: r.text, score };
+      }
+      if (!best || best.score < 0.5) return { cancelled: false, reason: 'no reminder matches', reminders: list.slice(0, 6).map((r) => r.text) };
+      await env.db.lain.deleteReminder(best.id);
+      LainAi?.cancelNotice?.(`r:${best.id}`);
+      return { cancelled: best.text };
     },
   },
   {
@@ -426,7 +474,183 @@ async function replyTarget(raw: unknown) {
   return match;
 }
 
+/** "milk, eggs and bread" or ["milk", "eggs"] → ["milk", "eggs", "bread"]. */
+function itemsOf(raw: unknown): string[] {
+  const parts = Array.isArray(raw) ? raw.map(String) : text(raw, 400).split(/,|\band\b|\n/);
+  return parts.map((p) => p.trim().replace(/^(some|a|an)\s+/i, '')).filter(Boolean).slice(0, 20);
+}
+
+const LIST_TOOLS: Tool[] = [
+  {
+    name: 'list_add',
+    usage: '{"list": "shopping" | "todo" | name, "items": text or [texts]}: add to one of the user\'s lists',
+    async run(args, env) {
+      const list = listName(text(args.list ?? args.name, 40) || 'todo');
+      const items = itemsOf(args.items ?? args.item ?? args.text);
+      if (!items.length) throw new Error('Add what?');
+      for (const item of items) await env.db.lain.addListItem({ list, text: item });
+      return { added: items, list, now_on_it: env.db.lain.listItems(list).length };
+    },
+  },
+  {
+    name: 'list_show',
+    usage: '{"list"?: name}: what\'s on a list (or which lists there are)',
+    async run(args, env) {
+      unlocked(env);
+      const wanted = text(args.list ?? args.name, 40);
+      if (!wanted) {
+        const all = env.db.lain.listItems();
+        const names = [...new Set(all.map((i) => i.list))];
+        return names.length ? { lists: names.map((n) => `${n} (${all.filter((i) => i.list === n).length})`) } : { lists: 'none yet' };
+      }
+      const list = listName(wanted);
+      const items = env.db.lain.listItems(list).map((i) => i.text);
+      return { list, items: items.length ? items : 'empty' };
+    },
+  },
+  {
+    name: 'list_remove',
+    usage: '{"list"?: name, "items": text or [texts] or "all"}: take things off a list (bought, done)',
+    async run(args, env) {
+      const list = text(args.list ?? args.name, 40) ? listName(text(args.list ?? args.name, 40)) : undefined;
+      const onList = env.db.lain.listItems(list);
+      const asked = itemsOf(args.items ?? args.item ?? args.text);
+      const all = asked.length === 1 && /^(all|everything|the whole list)$/i.test(asked[0]);
+      const gone = all ? onList : onList.filter((i) => asked.some((a) => i.text.toLowerCase().includes(a.toLowerCase()) || a.toLowerCase().includes(i.text.toLowerCase())));
+      if (!gone.length) return { removed: [], reason: 'nothing on the list matches', on_the_list: onList.map((i) => i.text) };
+      for (const i of gone) await env.db.lain.removeListItem(i.id);
+      return { removed: gone.map((i) => i.text), ...(list ? { list } : {}) };
+    },
+  },
+];
+
+/** Messaging apps Lain can hand a text to. */
+const MESSENGERS: Record<string, string> = {
+  whatsapp: 'com.whatsapp', signal: 'org.thoughtcrime.securesms', telegram: 'org.telegram.messenger',
+  messenger: 'com.facebook.orca', instagram: 'com.instagram.android', discord: 'com.discord', element: 'im.vector.app',
+};
+
+const MORE_PHONE_TOOLS: Tool[] = [
+  {
+    name: 'battery',
+    usage: '{}: the phone\'s battery level and charging',
+    async run() {
+      const b = needsNative('battery')();
+      return { battery: `${b.percent}%`, charging: b.charging, ...(b.minutesToFull ? { full_in: `${b.minutesToFull} min` } : {}), ...(b.batterySaver ? { battery_saver: 'on' } : {}) };
+    },
+  },
+  {
+    name: 'now_playing',
+    usage: '{}: the song or audio playing on the phone now',
+    async run() {
+      const off = await needNotificationAccess();
+      if (off) return off;
+      const p = await needsNative('nowPlaying')();
+      if (!p) return { playing: 'nothing' };
+      return { title: p.title, ...(p.artist ? { artist: p.artist } : {}), ...(p.album ? { album: p.album } : {}), app: p.app, state: p.playing ? 'playing' : 'paused' };
+    },
+  },
+  {
+    name: 'contact_info',
+    usage: '{"who": name}: a contact\'s phone numbers',
+    async run(args, env) {
+      unlocked(env);
+      const who = text(args.who ?? args.name, 60);
+      if (!who) throw new Error('Whose number?');
+      if (!(await allowed(PermissionsAndroid.PERMISSIONS.READ_CONTACTS))) throw new Error('contacts permission is off; the user can allow it in the app');
+      const found = await needsNative('findContacts')(who);
+      if (!found.length) return { found: false, who };
+      return { contacts: found.map((c) => `${c.name}${c.type ? ` (${c.type})` : ''}: ${c.number}`) };
+    },
+  },
+  {
+    name: 'send_via',
+    usage: '{"app": "whatsapp" | "signal" | "telegram" | "messenger", "text": text, "who"?: name}: open that app with the text written; the user picks the chat or taps send',
+    async run(args, env) {
+      unlocked(env);
+      const app = text(args.app, 20).toLowerCase();
+      const pkg = MESSENGERS[app];
+      if (!pkg) throw new Error(`Lain can hand text to ${Object.keys(MESSENGERS).join(', ')}`);
+      const body = text(args.text ?? args.message, 1000);
+      if (!body) throw new Error('What should it say?');
+      const who = text(args.who ?? args.to, 60);
+      // WhatsApp opens the right chat straight away from an international number (wa.me).
+      if (app === 'whatsapp' && who) {
+        const contact = await resolveContact(who).catch(() => null);
+        const digits = contact?.number.startsWith('+') ? contact.number.replace(/\D/g, '') : null;
+        if (digits) { await needsNative('openUrl')(`https://wa.me/${digits}?text=${encodeURIComponent(body)}`); return { opened: `WhatsApp chat with ${contact!.name}`, text: body, note: 'the user taps send' }; }
+      }
+      const ok = await needsNative('shareText')(pkg, body);
+      if (!ok) throw new Error(`${app} isn't installed`);
+      return { opened: app, text: body, note: who ? `the user picks the chat with ${who} and taps send` : 'the user picks the chat and taps send' };
+    },
+  },
+  {
+    name: 'settings_panel',
+    usage: '{"what": "wifi" | "bluetooth" | "internet" | "airplane" | "location" | "hotspot" | "battery" | "display" | "sound"}: open that setting for the user (Android doesn\'t let apps switch these)',
+    async run(args) {
+      const what = text(args.what ?? args.setting ?? args.name, 20).toLowerCase();
+      if (!what) throw new Error('Which setting?');
+      await needsNative('settingsPanel')(what);
+      return { opened: `${what} settings`, note: 'the user switches it there' };
+    },
+  },
+  {
+    name: 'routine',
+    usage: '{"name": "good_night" | "good_morning"}: good night turns on Do Not Disturb until the next alarm and says tomorrow\'s first plans; good morning gives the weather and today',
+    async run(args, env) {
+      const name = text(args.name ?? args.routine, 20).toLowerCase().replace(/[\s-]+/g, '_');
+      if (name === 'good_morning' || name === 'morning') {
+        const weather = await briefWeather();
+        const day = env.locked ? null : await dayPlan(env, 0);
+        return { weather: weather ?? 'unknown (location is off)', ...(day ? { today: [...day.events, ...day.reminders].length ? [...day.events, ...day.reminders] : 'nothing planned' } : {}) };
+      }
+      if (name !== 'good_night' && name !== 'night' && name !== 'bedtime') throw new Error('The routines are good night and good morning.');
+      const alarm = LainAi?.nextAlarm?.() ?? null;
+      const minutes = alarm ? Math.round((alarm - env.now) / 60_000) : null;
+      const until = minutes && minutes > 0 && minutes <= 16 * 60 ? minutes : 8 * 60;
+      const dnd = await needsNative('setDoNotDisturb')(true, until);
+      const tomorrow = env.locked ? null : await dayPlan(env, 1);
+      return {
+        do_not_disturb: dnd ? `on until ${hhmm(env.now + until * 60_000)}` : 'needs access: Android opened the setting',
+        next_alarm: alarm ? spokenWhen(alarm, env.now) : 'none set',
+        ...(tomorrow ? { tomorrow: [...tomorrow.events, ...tomorrow.reminders].slice(0, 3).join('; ') || 'nothing planned' } : {}),
+      };
+    },
+  },
+];
+
 const KNOWLEDGE_TOOLS: Tool[] = [
+  {
+    name: 'world_time',
+    usage: '{"place": city}: the time in another city and how far ahead or behind it is',
+    async run(args) {
+      const where = text(args.place ?? args.city ?? args.location, 80);
+      if (!where) throw new Error('Which city?');
+      const place = await geocode(where);
+      if (!place?.timezone) throw new Error(`I can't find a place called ${where}`);
+      return { place: place.name, ...timeIn(place.timezone) };
+    },
+  },
+  {
+    name: 'sun',
+    usage: '{"place"?: city, "day"?: "today" | "tomorrow"}: sunrise and sunset',
+    async run(args) {
+      const place = await weatherPlace(args.place ?? args.city ?? args.location);
+      const s = await sunTimes(place.lat, place.lon);
+      const day = text(args.day, 12).toLowerCase() === 'tomorrow' ? 'tomorrow' : 'today';
+      return { place: place.name, day, ...s[day] };
+    },
+  },
+  {
+    name: 'define',
+    usage: '{"word": word}: what a word means (Wiktionary)',
+    async run(args) {
+      const word = text(args.word ?? args.term ?? args.text, 60);
+      if (!word) throw new Error('Which word?');
+      return (await define(word)) ?? { found: false, word };
+    },
+  },
   {
     name: 'weather',
     usage: '{"place"?: city (default: where the phone is), "day"?: "now" | "today" | "tomorrow"}: the weather and forecast',
@@ -492,7 +716,7 @@ function words(s: string): Set<string> {
   return new Set(s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1 && !STOP.has(w)));
 }
 
-const ALL_TOOLS = [...TOOL_LIST, ...PHONE_TOOLS, ...KNOWLEDGE_TOOLS];
+const ALL_TOOLS = [...TOOL_LIST, ...LIST_TOOLS, ...PHONE_TOOLS, ...MORE_PHONE_TOOLS, ...KNOWLEDGE_TOOLS];
 export const TOOLS = new Map(ALL_TOOLS.map((t) => [t.name, t]));
 export const TOOL_NAMES = new Set(TOOLS.keys());
 

@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.app.NotificationManager
 import android.app.SearchManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -188,6 +189,80 @@ object PhoneControl {
     val lm = context.getSystemService(android.location.LocationManager::class.java)
     val best = lm.getProviders(true).mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time } ?: return null
     return mapOf("lat" to best.latitude, "lon" to best.longitude, "age" to (System.currentTimeMillis() - best.time).toDouble())
+  }
+
+  // ---------- status ----------
+
+  /** Battery percent, whether it's charging, and (charging) about how long until full. */
+  fun battery(context: Context): Map<String, Any?> {
+    val bm = context.getSystemService(android.os.BatteryManager::class.java)
+    val level = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+    val charging = bm.isCharging
+    val untilFull = if (charging && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) bm.computeChargeTimeRemaining().takeIf { it > 0 } else null
+    val saver = context.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode == true
+    return mapOf("percent" to level, "charging" to charging, "minutesToFull" to untilFull?.let { (it / 60_000).toInt() }, "batterySaver" to saver)
+  }
+
+  /** The next alarm set in any clock app (epoch ms), or null. */
+  fun nextAlarm(context: Context): Double? =
+    context.getSystemService(android.app.AlarmManager::class.java)?.nextAlarmClock?.triggerTime?.toDouble()
+
+  /**
+   * What's playing: title, artist, app, playing or paused. Media sessions are visible to apps with
+   * notification access (the same permission as reading notifications).
+   */
+  fun nowPlaying(context: Context): Map<String, Any?>? {
+    val sessions = context.getSystemService(android.media.session.MediaSessionManager::class.java)
+    val controllers = try {
+      sessions.getActiveSessions(ComponentName(context, expo.modules.lainai.notify.LainNotificationListener::class.java))
+    } catch (_: SecurityException) { throw IllegalStateException("notification access is off") }
+    val c = controllers.firstOrNull { it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING } ?: controllers.firstOrNull() ?: return null
+    val m = c.metadata ?: return null
+    val title = m.getString(android.media.MediaMetadata.METADATA_KEY_TITLE) ?: return null
+    val app = runCatching { context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(c.packageName, 0)).toString() }.getOrDefault(c.packageName)
+    return mapOf(
+      "title" to title,
+      "artist" to (m.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST) ?: m.getString(android.media.MediaMetadata.METADATA_KEY_ALBUM_ARTIST)),
+      "album" to m.getString(android.media.MediaMetadata.METADATA_KEY_ALBUM),
+      "app" to app,
+      "playing" to (c.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING),
+    )
+  }
+
+  // ---------- settings panels and sharing ----------
+
+  /** Android's quick panel or settings page for [what]: apps can't switch Wi-Fi or Bluetooth themselves. */
+  fun settingsPanel(context: Context, activity: Activity?, what: String) {
+    val action = when (what.lowercase()) {
+      "wifi", "wi-fi" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.Panel.ACTION_WIFI else Settings.ACTION_WIFI_SETTINGS
+      "internet", "data", "mobile data" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.Panel.ACTION_INTERNET_CONNECTIVITY else Settings.ACTION_WIRELESS_SETTINGS
+      "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
+      "nfc" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.Panel.ACTION_NFC else Settings.ACTION_NFC_SETTINGS
+      "airplane", "airplane mode", "flight mode" -> Settings.ACTION_AIRPLANE_MODE_SETTINGS
+      "location", "gps" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
+      "hotspot", "tethering" -> Settings.ACTION_WIRELESS_SETTINGS
+      "battery", "battery saver" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+      "display", "brightness", "dark mode" -> Settings.ACTION_DISPLAY_SETTINGS
+      "sound", "volume" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.Panel.ACTION_VOLUME else Settings.ACTION_SOUND_SETTINGS
+      else -> throw IllegalStateException("no settings panel for $what")
+    }
+    start(context, activity, Intent(action))
+  }
+
+  /** Opens a link (wa.me chats, web pages) in the app that handles it. */
+  fun openUrl(context: Context, activity: Activity?, url: String) {
+    require(url.startsWith("https://") || url.startsWith("http://")) { "only web links" }
+    start(context, activity, Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+  }
+
+  /** Shares [text] to [packageName] (the app's own picker of chats), or to any app when null. */
+  fun shareText(context: Context, activity: Activity?, packageName: String?, text: String): Boolean {
+    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+    if (packageName != null) {
+      if (context.packageManager.getLaunchIntentForPackage(packageName) == null) return false
+      start(context, activity, send.setPackage(packageName))
+    } else start(context, activity, Intent.createChooser(send, null))
+    return true
   }
 
   // ---------- the clock app ----------

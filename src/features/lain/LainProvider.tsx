@@ -344,7 +344,7 @@ export function LainProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!session) return;
     syncReminders(reminders, { cancel: remindersSettled });
-    const old = reminders.filter((r) => r.at < Date.now() - REMINDER_KEEP_MS);
+    const old = reminders.filter((r) => !r.repeat && r.at < Date.now() - REMINDER_KEEP_MS);
     if (remindersSettled) for (const r of old) void getDb().lain.deleteReminder(r.id).catch(() => {});
   }, [session, reminders, remindersSettled]);
   useEffect(() => { if (session) syncBrief(settings?.morningBrief); }, [session, settings?.morningBrief]);

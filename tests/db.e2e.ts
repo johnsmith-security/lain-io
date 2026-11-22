@@ -469,6 +469,22 @@ async function main() {
     await alice.settings.update({ lainMemory: true, morningBrief: '' });
     await alice.lain.deleteMemory(fact.id);
     await alice.lain.deleteReminder(later.id);
+    const weekly = await alice.lain.addReminder({ text: 'bins out', at, repeat: 'weekly' });
+    await waitFor('a repeating reminder keeps its rule on the other device', () => alice2.lain.listReminders().some((r) => r.id === weekly.id && r.repeat === 'weekly'));
+    await alice.lain.deleteReminder(weekly.id);
+    const milk = await alice.lain.addListItem({ list: 'Grocery list', text: 'oat milk' });
+    check('list names are normalized ("Grocery list" → shopping)', milk.list === 'shopping');
+    await alice.lain.addListItem({ list: 'to-do', text: 'call the archivist' });
+    await rejects('a list item needs text', alice.lain.addListItem({ list: 'shopping', text: ' ' }));
+    await waitFor('list items sync to the other device', () => alice2.lain.listItems('shopping').some((i) => i.text === 'oat milk') && alice2.lain.listItems('todo').length === 1);
+    const rawItem = await new Promise<unknown>((res) => {
+      setTimeout(() => res(undefined), 3000);
+      alice2.ctx.gun.get(`~${alice.session!.pub}`).get('lain').get('lists').get(milk.id).once((v: unknown) => res(v), { wait: 500 });
+    });
+    check('a list item is stored encrypted', typeof rawItem === 'string' && !rawItem.includes('milk'), rawItem);
+    await alice2.lain.removeListItem(milk.id);
+    await waitFor('taking an item off one device removes it everywhere', () => !alice.lain.listItems('shopping').length);
+    for (const i of alice.lain.listItems()) await alice.lain.removeListItem(i.id);
   }
 
   console.log('\nAccount deletion');

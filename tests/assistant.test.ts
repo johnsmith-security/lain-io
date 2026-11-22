@@ -74,8 +74,23 @@ check('weather here', dc("what's the weather like")?.args.place === undefined &&
 check('who texted me', dc('who texted me')?.tool === 'notifications');
 check('wikipedia topic', dc('who was Alan Turing')?.args.topic === 'Alan Turing');
 check('sum', dc("what's 15% of 80")?.tool === 'calculate');
+check('battery', dc('how much battery do I have')?.tool === 'battery');
+check('world time', dc('what time is it in Tokyo')?.args.place === 'Tokyo');
+check('define', dc('what does ephemeral mean')?.args.word === 'ephemeral');
+check('list show', dc("what's on my shopping list")?.args.list === 'shopping');
+check('my reminders', dc('what reminders do I have')?.tool === 'my_reminders');
+check('cancel is never automatic', dc('cancel the bins reminder') === null);
+check('adding to a list is never automatic', dc('add milk to my shopping list') === null);
 check('never an action', dc('set a timer for 10 minutes') === null && dc('call mum') === null && dc('post hello') === null);
 check('not about herself', dc('tell me about yourself') === null && dc('how are you') === null);
+
+// ---- repeating reminders ----
+import { nextOccurrence, parseRepeat } from '../src/features/lain/assistant/when';
+const mon8 = new Date(2026, 10, 23, 8, 0).getTime(); // Monday
+check('weekly next is a Monday', new Date(nextOccurrence(mon8, 'weekly', mon8 + 1)).getDay() === 1 && nextOccurrence(mon8, 'weekly', mon8 + 1) > mon8);
+check('weekdays skip the weekend', [1, 2, 3, 4, 5].includes(new Date(nextOccurrence(new Date(2026, 10, 27, 8).getTime(), 'weekdays', new Date(2026, 10, 27, 9).getTime())).getDay()));
+check('daily keeps the clock time', new Date(nextOccurrence(mon8, 'daily', mon8 + 5 * 86_400_000)).getHours() === 8);
+check('parse repeat', parseRepeat('every Monday') === 'weekly' && parseRepeat('every day') === 'daily' && parseRepeat('weekdays') === 'weekdays' && parseRepeat('once') === null);
 
 // ---- times ----
 const now = new Date(2026, 10, 21, 9, 30).getTime();

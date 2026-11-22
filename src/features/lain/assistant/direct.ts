@@ -12,6 +12,28 @@ export function directCall(said: string, offered: string[]): ToolCall | null {
   const lower = s.toLowerCase();
   const on = (tool: string) => offered.includes(tool);
 
+  if (on('my_reminders') && has(/\b(my|what|which|any|upcoming) reminders?\b|\breminders? (do|have) i\b/, lower) && !has(/\b(cancel|delete|remove)\b/, lower)) {
+    return { tool: 'my_reminders', args: {} };
+  }
+  if (on('list_show') && !on('list_add') && !on('list_remove')) {
+    const list = /\b(?:my|the) ([\w-]+) list\b/.exec(lower)?.[1];
+    return { tool: 'list_show', args: list ? { list } : {} };
+  }
+  if (on('battery')) return { tool: 'battery', args: {} };
+  if (on('now_playing')) return { tool: 'now_playing', args: {} };
+  if (on('world_time')) {
+    const place = /\b(?:in|at)\s+([a-z][\w .'-]*?)(?:\s+(?:now|right now|today))?$/i.exec(s)?.[1];
+    if (place) return { tool: 'world_time', args: { place } };
+  }
+  if (on('sun')) {
+    const place = /\b(?:in|at)\s+([a-z][\w .'-]*?)(?:\s+(?:today|tomorrow))?$/i.exec(s)?.[1];
+    return { tool: 'sun', args: { day: /\btomorrow\b/.test(lower) ? 'tomorrow' : 'today', ...(place ? { place } : {}) } };
+  }
+  if (on('define')) {
+    const word = /\bdefine (?:the word )?["“]?([\w'-]+)|\bwhat does ["“]?([\w'-]+)["”]? mean\b|\bdefinition of (?:the word )?["“]?([\w'-]+)|\bmeaning of the word ["“]?([\w'-]+)/i.exec(s);
+    const found = word?.slice(1).find(Boolean);
+    if (found) return { tool: 'define', args: { word: found } };
+  }
   if (on('my_day') && has(/\b(agenda|schedule|calendar|plans?|my day|what'?s on|what do i have|am i (free|busy)|anything (on|planned))\b/, lower)) {
     return { tool: 'my_day', args: { day: /\btomorrow\b/.test(lower) ? 'tomorrow' : 'today' } };
   }

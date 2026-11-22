@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { type LainDb, getDb, initDb, isOnline } from './native';
 import type {
-  ChatMessage, Conversation, IdentityWarning, LainChatMessage, LainConsent, LainMemoryFact, LainReminder, Post, PostRef, Profile, Safety, Session, Settings, Unsubscribe,
+  ChatMessage, Conversation, IdentityWarning, LainChatMessage, LainConsent, LainListItem, LainMemoryFact, LainReminder, Post, PostRef, Profile, Safety, Session, Settings, Unsubscribe,
 } from './types';
 
 /** Starts the database once. Render a splash screen until `ready`. */
@@ -187,6 +187,13 @@ export function useLainReminders(): LainReminder[] {
   const db = dbOrNull();
   const session = useSession();
   return useLive<LainReminder[]>([], db && session ? (set) => db.lain.subscribeReminders(set) : null, [db, session?.pub]);
+}
+
+/** Items on Lain's lists (all lists), oldest first. */
+export function useLainListItems(): LainListItem[] {
+  const db = dbOrNull();
+  const session = useSession();
+  return useLive<LainListItem[]>([], db && session ? (set) => db.lain.subscribeListItems(set) : null, [db, session?.pub]);
 }
 
 /** Re-renders every `ms` so time-based state (online, fading posts) stays current. */

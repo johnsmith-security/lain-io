@@ -179,6 +179,25 @@ All on the phone, no server of ours:
 
 The morning brief opens with the weather when location is allowed. `assistant/knowledge.ts` holds the two clients.
 
+## 3d. Everyday tools (group A) ✓ (2026-11-22)
+
+| Tool | Does | Notes |
+|---|---|---|
+| `remind_me` + `repeat` | Every day, weekdays, weekends, or weekly | Native notices re-arm by the rule, so repeats work with the app closed; the rule syncs with the reminder |
+| `my_reminders` / `cancel_reminder` | Lists upcoming ones (repeats shown at their next time); deletes the best match | |
+| `list_add` / `list_show` / `list_remove` | Shopping, to-do, or any named list | `~pub/lain/lists/<id>`, encrypted per item; names normalized ("Grocery list" → shopping); Settings → Lists |
+| `world_time` | Time in another city, and the difference from here | Open-Meteo place lookup with its time zone |
+| `sun` | Sunrise and sunset, today or tomorrow | Open-Meteo |
+| `define` | Meanings of a word | Wiktionary |
+| `battery` | Level, charging, time to full, battery saver | |
+| `now_playing` | The song playing and in which app | Media sessions, through notification access |
+| `contact_info` | A contact's numbers | `READ_CONTACTS` |
+| `send_via` | Opens WhatsApp (straight into the chat when the contact has an international number), Signal, Telegram, Messenger… with the text written | The user picks the chat or taps send |
+| `settings_panel` | Wi-Fi, Bluetooth, mobile data, airplane mode, location, hotspot, battery saver, display, sound | Android doesn't let apps switch these; she opens the panel |
+| `routine` | Good night: Do Not Disturb until the next alarm (`AlarmManager.nextAlarmClock`), plus tomorrow's first plans. Good morning: weather and today | |
+
+That makes 37 tools. The router still offers at most 6 per message. Read-only ones (reminders, a list, battery, now playing, world time, sun, definitions) are also looked up by the app when the model won't. Tests: 222 offline checks, 147 database checks (lists and repeat rules synced and encrypted). On the Pixel, stock Gemma picked the right tool for **95% of 80 requests** (76/80), 3.5 s per reply.
+
 ## 4. Later steps (not built)
 
 4. **VoiceInteractionService.** Planned in detail, together with the 3D overlay and the widget, in [PLAN-3d-widget.md](PLAN-3d-widget.md). It replaces the trampoline activity:

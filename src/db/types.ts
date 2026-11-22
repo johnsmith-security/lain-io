@@ -179,12 +179,25 @@ export type LainMemoryFact = {
 };
 
 /** Something Lain was asked to remind you of (docs/PLAN-assistant.md). */
+/** An item on one of Lain's lists ("shopping", "todo", or any name the user gives). */
+export type LainListItem = {
+  id: string;
+  /** The list's name, normalized: "shopping", "todo", "packing"… */
+  list: string;
+  text: string;
+  createdAt: number;
+};
+
+/** How a reminder repeats: every day, Monday–Friday, Saturday and Sunday, or each week on the first one's weekday. */
+export type ReminderRepeat = 'daily' | 'weekdays' | 'weekends' | 'weekly';
+
 export type LainReminder = {
   id: string;
   text: string;
-  /** When to remind (epoch ms). */
+  /** When to remind (epoch ms); for a repeating reminder, its first time. */
   at: number;
   createdAt: number;
+  repeat?: ReminderRepeat;
 };
 
 export type LainConsent = { learnLocal: boolean; trainRemote: boolean; at: number };

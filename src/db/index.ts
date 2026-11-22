@@ -31,6 +31,7 @@ export type { LainDbConfig } from './config';
 export type { Platform } from './platform';
 export { MAX_POST_LENGTH, makeRef, parseRef } from './social';
 export { newId } from './encoding';
+export { listName } from './lain';
 export { ONLINE_MS, isOnline } from './presence';
 export { MEDIA_LIMITS, MediaError, findLink, isImage, isVideo } from './media';
 export { MessageTooLargeError, previewOf } from './messages/messenger';

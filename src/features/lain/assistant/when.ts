@@ -5,6 +5,45 @@
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /** What the model is told the time is, at the top of every message. */
+const REPEATS = ['daily', 'weekdays', 'weekends', 'weekly'] as const;
+export type Repeat = (typeof REPEATS)[number];
+
+/** "every day" / "weekdays" / "on mondays"… → a repeat rule, or null. */
+export function parseRepeat(raw: unknown): Repeat | null {
+  const s = typeof raw === 'string' ? raw.toLowerCase().trim() : '';
+  if (!s || /^(no|none|once|never|false)$/.test(s)) return null;
+  if ((REPEATS as readonly string[]).includes(s)) return s as Repeat;
+  if (/week ?days|work ?days|monday (to|through|-) friday/.test(s)) return 'weekdays';
+  if (/week ?ends?|saturday and sunday/.test(s)) return 'weekends';
+  // Weekday names first: "monday" contains "day".
+  if (/week|monday|tuesday|wednesday|thursday|friday|saturday|sunday/.test(s)) return 'weekly';
+  if (/day|daily|night|morning|evening/.test(s)) return 'daily';
+  return null;
+}
+
+/** The first time a reminder that starts at `at` and repeats by `repeat` comes after `now` (at itself if it's still ahead). */
+export function nextOccurrence(at: number, repeat: Repeat | undefined | null, now = Date.now()): number {
+  if (!repeat) return at;
+  const d = new Date(at);
+  const weekday = d.getDay();
+  for (let i = 0; i < 800; i++) {
+    const t = d.getTime();
+    const day = d.getDay();
+    const fits = repeat === 'daily' || (repeat === 'weekdays' && day >= 1 && day <= 5) || (repeat === 'weekends' && (day === 0 || day === 6)) || (repeat === 'weekly' && day === weekday);
+    if (fits && t > now) return t;
+    d.setDate(d.getDate() + 1); // calendar days: keeps the clock time across daylight-saving changes
+  }
+  return at;
+}
+
+/** "every day", "on weekdays", "every Monday" */
+export function repeatLabel(repeat: Repeat, at: number): string {
+  if (repeat === 'daily') return 'every day';
+  if (repeat === 'weekdays') return 'on weekdays';
+  if (repeat === 'weekends') return 'on weekends';
+  return `every ${new Date(at).toLocaleDateString('en-US', { weekday: 'long' })}`;
+}
+
 /** "Saturday, November 21, 2026, 09:30" */
 export function nowText(now = new Date()): string {
   const day = now.toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });

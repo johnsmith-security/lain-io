@@ -34,7 +34,7 @@ const WMO: Record<number, string> = {
 };
 export const describeWeather = (code: number) => WMO[code] ?? 'unsettled weather';
 
-export type Place = { name: string; lat: number; lon: number };
+export type Place = { name: string; lat: number; lon: number; timezone?: string };
 
 /** "Tokyo" → the best-known place of that name. */
 export async function geocode(place: string): Promise<Place | null> {
@@ -42,7 +42,7 @@ export async function geocode(place: string): Promise<Place | null> {
   const hit = data?.results?.[0];
   if (!hit) return null;
   const where = [hit.name, hit.admin1 && hit.admin1 !== hit.name ? hit.admin1 : null, hit.country].filter(Boolean).join(', ');
-  return { name: where, lat: hit.latitude, lon: hit.longitude };
+  return { name: where, lat: hit.latitude, lon: hit.longitude, timezone: hit.timezone };
 }
 
 export type Forecast = {
@@ -69,6 +69,53 @@ export async function forecast(lat: number, lon: number): Promise<Forecast> {
     today: day(data.daily, 0),
     tomorrow: day(data.daily, 1),
   };
+}
+
+// ---------------- time zones and the sun ----------------
+
+/** The local time in `timezone` (IANA), and how far it is from this phone's time. */
+export function timeIn(timezone: string, now = new Date()): { time: string; day: string; difference: string } {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', hourCycle: 'h23', weekday: 'long',
+  }).formatToParts(now).map((p) => [p.type, p.value]));
+  const there = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute);
+  const here = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), now.getMinutes());
+  const hours = Math.round(((there - here) / 3_600_000) * 4) / 4;
+  const pad = (v: string) => v.padStart(2, '0');
+  return {
+    time: `${pad(parts.hour)}:${pad(parts.minute)}`,
+    day: parts.weekday,
+    difference: hours === 0 ? 'same time as here' : `${Math.abs(hours)} hour${Math.abs(hours) === 1 ? '' : 's'} ${hours > 0 ? 'ahead of' : 'behind'} here`,
+  };
+}
+
+/** Sunrise and sunset at a place, today and tomorrow, in its own time ("07:12"). */
+export async function sunTimes(lat: number, lon: number): Promise<{ today: { sunrise: string; sunset: string }; tomorrow: { sunrise: string; sunset: string } }> {
+  const data = await getJson(`https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}&daily=sunrise,sunset&forecast_days=2&timezone=auto`);
+  const d = data?.daily;
+  if (!d?.sunrise?.length) throw new Error('the weather service sent nothing');
+  const clock = (iso: string) => iso.slice(11, 16);
+  return { today: { sunrise: clock(d.sunrise[0]), sunset: clock(d.sunset[0]) }, tomorrow: { sunrise: clock(d.sunrise[1]), sunset: clock(d.sunset[1]) } };
+}
+
+// ---------------- Wiktionary ----------------
+
+const stripHtml = (s: string) => s.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
+
+/** A word's meanings from Wiktionary (English entries): up to three, each with its part of speech. */
+export async function define(word: string): Promise<{ word: string; meanings: string[] } | null> {
+  const w = word.trim().toLowerCase().replace(/^(the|a|an)\s+/, '').replace(/[?.!"“”]/g, '');
+  if (!w) return null;
+  const data = await getJson(`https://en.wiktionary.org/api/rest_v1/page/definition/${encodeURIComponent(w)}`);
+  const entries: any[] = data?.en ?? [];
+  const meanings: string[] = [];
+  for (const e of entries) {
+    for (const d of e.definitions ?? []) {
+      const text = stripHtml(String(d.definition ?? ''));
+      if (text && meanings.length < 3) meanings.push(`(${String(e.partOfSpeech ?? '').toLowerCase()}) ${text}`);
+    }
+  }
+  return meanings.length ? { word: w, meanings } : null;
 }
 
 // ---------------- Wikipedia ----------------

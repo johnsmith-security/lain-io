@@ -188,8 +188,8 @@ class LainAiModule : Module() {
       withContext(Dispatchers.IO) { LainAssistant.calendarEvents(context(), fromMs.toLong(), toMs.toLong()) }
     }
 
-    Function("scheduleNotice") { id: String, atMs: Double, title: String, body: String, url: String, daily: Boolean ->
-      LainAssistant.schedule(context(), Notice(id, atMs.toLong(), title, body, url, daily)); true
+    Function("scheduleNotice") { id: String, atMs: Double, title: String, body: String, url: String, daily: Boolean, repeat: String? ->
+      LainAssistant.schedule(context(), Notice(id, atMs.toLong(), title, body, url, daily, repeat?.takeIf { it in setOf("daily", "weekdays", "weekends", "weekly") })); true
     }
 
     Function("cancelNotice") { id: String -> LainAssistant.cancel(context(), id); true }
@@ -218,6 +218,13 @@ class LainAiModule : Module() {
     AsyncFunction("navigate") { destination: String, mode: String? -> PhoneControl.navigate(context(), appContext.currentActivity, destination, mode); true }.runOnQueue(Queues.MAIN)
     AsyncFunction("mediaControl") { action: String -> PhoneControl.media(context(), action); true }
     AsyncFunction("playMusic") { query: String -> PhoneControl.playSearch(context(), appContext.currentActivity, query); true }.runOnQueue(Queues.MAIN)
+    Function("battery") { PhoneControl.battery(context()) }
+    Function("nextAlarm") { PhoneControl.nextAlarm(context()) }
+    AsyncFunction("nowPlaying") { PhoneControl.nowPlaying(context()) }.runOnQueue(Queues.MAIN)
+    AsyncFunction("settingsPanel") { what: String -> PhoneControl.settingsPanel(context(), appContext.currentActivity, what); true }.runOnQueue(Queues.MAIN)
+    AsyncFunction("openUrl") { url: String -> PhoneControl.openUrl(context(), appContext.currentActivity, url); true }.runOnQueue(Queues.MAIN)
+    AsyncFunction("shareText") { packageName: String?, text: String -> PhoneControl.shareText(context(), appContext.currentActivity, packageName, text) }.runOnQueue(Queues.MAIN)
+
     AsyncFunction("lastLocation") Coroutine { -> withContext(Dispatchers.IO) { PhoneControl.lastLocation(context()) } }
 
     // ---------- notifications (notify/LainNotifications.kt) ----------

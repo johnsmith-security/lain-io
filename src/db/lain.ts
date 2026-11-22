@@ -7,6 +7,7 @@
 //   ~pub/lain/memory/<factId>         SEA.encrypt(LainMemoryFact) | null
 //   ~pub/lain/profile                 SEA.encrypt({summary, updatedAt})
 //   ~pub/lain/reminders/<id>         SEA.encrypt(LainReminder) | null   (each device also schedules a notification)
+//   ~pub/lain/lists/<itemId>          SEA.encrypt(LainListItem) | null   (shopping, to-do… lists)
 //   ~pub/lain/consent                 JSON LainConsent              (signed, readable: it's a permission, not data)
 //   ~pub/lain/model                   JSON ActiveModel              (signed)
 // Local only (never leaves the device):
@@ -14,7 +15,15 @@
 
 import { newId, safeJson } from './encoding';
 import { type Ctx, accountNs, collectMap, decryptWith, encryptFor, meNode, putAck, readOnce, requirePair, subscribeLeaf, subscribeMap, throttle } from './graph';
-import type { ActiveModel, LainChatMessage, LainConsent, LainMemoryFact, LainReminder, SignalEvent, Unsubscribe } from './types';
+import type { ActiveModel, LainChatMessage, LainConsent, LainListItem, LainMemoryFact, LainReminder, SignalEvent, Unsubscribe } from './types';
+
+/** "Grocery list", "To-Do", "the shopping" → "shopping", "todo"… */
+export function listName(raw: string): string {
+  const s = raw.toLowerCase().replace(/\blists?\b/g, '').replace(/^(the|my)\s+/, '').replace(/[^\p{L}\p{N} ]/gu, '').trim();
+  if (!s || /^(grocery|groceries|shop|shopping|supermarket)$/.test(s)) return s ? 'shopping' : 'todo';
+  if (/^(to ?do|todos|tasks?)$/.test(s)) return 'todo';
+  return s.slice(0, 40);
+}
 
 const MAX_SIGNALS = 5000;
 const pad = (n: number) => String(n).padStart(15, '0');
@@ -24,6 +33,9 @@ export class LainData {
   private memory = new Map<string, LainMemoryFact>();
   private reminders = new Map<string, LainReminder>();
   private reminderListeners = new Set<(list: LainReminder[]) => void>();
+  private items = new Map<string, LainListItem>();
+  private itemListeners = new Set<(items: LainListItem[]) => void>();
+  private notifyItems = throttle(() => { const list = this.listItems(); for (const cb of this.itemListeners) cb(list); });
   private notifyReminders = throttle(() => { const list = this.listReminders(); for (const cb of this.reminderListeners) cb(list); });
   private consent: LainConsent = DEFAULT_CONSENT;
   private stops: Unsubscribe[] = [];
@@ -55,6 +67,11 @@ export class LainData {
       if (r && r.id === id) this.reminders.set(id, r); else this.reminders.delete(id);
       this.notifyReminders();
     }));
+    this.stops.push(subscribeMap(meNode(this.ctx).get('lain').get('lists'), async (id, raw) => {
+      const item = await decryptWith<LainListItem>(raw, pair);
+      if (item && item.id === id) this.items.set(id, item); else this.items.delete(id);
+      this.notifyItems();
+    }));
   }
 
   stop() {
@@ -62,9 +79,11 @@ export class LainData {
     this.stops = [];
     this.memory.clear();
     this.reminders.clear();
+    this.items.clear();
     this.consent = DEFAULT_CONSENT;
     this.notifyMemory();
     this.notifyReminders();
+    this.notifyItems();
   }
 
   // ---------- consent ----------
@@ -191,12 +210,12 @@ export class LainData {
   listReminders(): LainReminder[] { return [...this.reminders.values()].sort((a, b) => a.at - b.at); }
   subscribeReminders(cb: (list: LainReminder[]) => void): Unsubscribe { this.reminderListeners.add(cb); cb(this.listReminders()); return () => { this.reminderListeners.delete(cb); }; }
 
-  async addReminder(input: { text: string; at: number }): Promise<LainReminder> {
+  async addReminder(input: { text: string; at: number; repeat?: LainReminder['repeat'] }): Promise<LainReminder> {
     const { pair } = requirePair(this.ctx);
     const text = input.text.trim().slice(0, 300);
     if (!text) throw new Error('A reminder needs text.');
     if (!Number.isFinite(input.at)) throw new Error('A reminder needs a time.');
-    const reminder: LainReminder = { id: newId(), text, at: Math.round(input.at), createdAt: Date.now() };
+    const reminder: LainReminder = { id: newId(), text, at: Math.round(input.at), createdAt: Date.now(), ...(input.repeat ? { repeat: input.repeat } : {}) };
     this.reminders.set(reminder.id, reminder);
     this.notifyReminders();
     await putAck(meNode(this.ctx).get('lain').get('reminders').get(reminder.id), await encryptFor(reminder, pair));
@@ -208,6 +227,33 @@ export class LainData {
     this.reminders.delete(id);
     this.notifyReminders();
     await putAck(meNode(this.ctx).get('lain').get('reminders').get(id), null);
+  }
+
+  // ---------- lists ----------
+
+  /** Items of one list (by name), or of all lists; oldest first, as they were added. */
+  listItems(list?: string): LainListItem[] {
+    const name = list ? listName(list) : null;
+    return [...this.items.values()].filter((i) => !name || i.list === name).sort((a, b) => a.createdAt - b.createdAt);
+  }
+  subscribeListItems(cb: (items: LainListItem[]) => void): Unsubscribe { this.itemListeners.add(cb); cb(this.listItems()); return () => { this.itemListeners.delete(cb); }; }
+
+  async addListItem(input: { list: string; text: string }): Promise<LainListItem> {
+    const { pair } = requirePair(this.ctx);
+    const text = input.text.trim().slice(0, 200);
+    if (!text) throw new Error('A list item needs text.');
+    const item: LainListItem = { id: newId(), list: listName(input.list), text, createdAt: Date.now() };
+    this.items.set(item.id, item);
+    this.notifyItems();
+    await putAck(meNode(this.ctx).get('lain').get('lists').get(item.id), await encryptFor(item, pair));
+    return item;
+  }
+
+  async removeListItem(id: string): Promise<void> {
+    requirePair(this.ctx);
+    this.items.delete(id);
+    this.notifyItems();
+    await putAck(meNode(this.ctx).get('lain').get('lists').get(id), null);
   }
 
   // ---------- profile summary ----------
@@ -264,6 +310,7 @@ export class LainData {
     for (const chat of await this.listChats()) await this.deleteChat(chat.chatId);
     await this.clearMemory();
     for (const id of [...this.reminders.keys()]) await this.deleteReminder(id);
+    for (const id of [...this.items.keys()]) await this.removeListItem(id);
     await putAck(meNode(this.ctx).get('lain').get('consent'), null);
     await putAck(meNode(this.ctx).get('lain').get('model'), null);
     this.clearSignals();
