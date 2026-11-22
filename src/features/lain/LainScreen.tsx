@@ -1,14 +1,14 @@
 import { themedStyles } from '../../theme/themedStyles';
-// Lain tab: the 3D avatar, the on-device model card, and a docked composer.
+// Lain tab: the 3D avatar, the on-device model card, and a docked composer. The screen stays put;
+// only the conversation scrolls (inside the card, newest at the bottom).
 // While the keyboard is open it switches to a compact split view: transcript | avatar.
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useKeyboard } from '../../app/keyboard';
 import { useSettings } from '../../db/hooks';
 import { C } from '../../theme/colors';
 import { common } from '../../theme/common';
-import { Eyebrow } from '../../ui/Eyebrow';
-import { ScreenScroll } from '../../ui/ScreenScroll';
+import { isAtBottom, type ScrollHandle } from '../../ui/ScreenScroll';
 import { SendButton } from '../../ui/SendButton';
 import { ExternalMedia } from '../../ui/media/ExternalMedia';
 import { firstExternalMediaUrl } from '../../ui/media/mediaLinks';
@@ -26,8 +26,10 @@ export function LainScreen() {
   const keyboard = useKeyboard();
   const [settings] = useSettings();
   const lain = useLain();
-  const [viewportHeight, setViewportHeight] = useState(0);
   const compact = keyboard.visible;
+  // The avatar takes about 40% of the tab (200–340), so she shows at a good size and the conversation
+  // below still has room.
+  const [stage, setStage] = useState(320);
   const visualStyle = settings?.lainStyle ?? 'vaporwave';
   const voiceEffect = settings?.lainVoice ?? 'wired';
   // The voice runs natively; tell it which effect this account chose.
@@ -35,22 +37,22 @@ export function LainScreen() {
 
   return (
     <>
-      <ScreenScroll
-        contentContainerStyle={[compact && styles.compactContent, compact && viewportHeight > 0 && { height: viewportHeight }]}
-        onLayout={(event) => { const height = event.nativeEvent.layout.height; setViewportHeight((current) => (current === height ? current : height)); }}
+      <View
+        style={[styles.screen, compact && styles.compactContent]}
+        onLayout={(event) => { if (compact) return; const next = Math.round(Math.min(340, Math.max(200, event.nativeEvent.layout.height * 0.4))); setStage((current) => (current === next ? current : next)); }}
       >
-        <View style={compact ? [styles.compactStage, viewportHeight > 0 ? { height: viewportHeight, flex: 0 } : null] : undefined}>
+        <View style={compact ? styles.compactStage : undefined}>
           <LainLog hidden={!compact} />
           <View style={[styles.frame, compact && styles.compactFrame, visualStyle === 'wired' && styles.wiredFrame]}>
-            <View style={styles.meta}><Text style={styles.tag}>3D ARCHIVE</Text><Text style={styles.stageStatus}>● {stageLabel(lain.status)}</Text></View>
+            <View style={styles.meta}><Text style={styles.tag} accessibilityLabel="Lain is an AI character">AI CHARACTER · ON DEVICE</Text><Text style={styles.stageStatus}>● {stageLabel(lain.status)}</Text></View>
             {hasNativeAvatar && settings?.lainRenderer !== 'three'
-              ? <NativeAvatar fill={compact} />
-              : <AvatarScene animationState={lain.status} fill={compact} visualStyle={visualStyle} mouth={lain.mouth} />}
+              ? <NativeAvatar fill={compact} stageHeight={stage} />
+              : <AvatarScene animationState={lain.status} fill={compact} stageHeight={stage} visualStyle={visualStyle} mouth={lain.mouth} />}
             <View style={styles.caption}><Text style={styles.name}>Lain</Text><Text style={styles.hint}>{compact ? 'SWIPE ↔ TO ROTATE' : 'ROTATE · EXPLORE · CONNECT'}</Text></View>
           </View>
         </View>
         <ModelCard hidden={compact} />
-      </ScreenScroll>
+      </View>
       <LainComposer compact={compact} />
     </>
   );
@@ -69,14 +71,6 @@ function ModelCard({ hidden }: { hidden: boolean }) {
     : `Download ${lain.model.name} · ${(lain.model.bytes / 1e9).toFixed(1)} GB`;
   return (
     <View style={[styles.card, hidden && common.hidden]}>
-      <View style={styles.cardHead}>
-        <View style={{ flex: 1 }}>
-          <Eyebrow>LOCAL INTELLIGENCE</Eyebrow>
-          <Text style={styles.cardTitle}>Talk to Lain</Text>
-          <Text style={styles.cardCopy}>Lain is an AI character. {lain.model.name} runs on this device, and your conversation stays here.</Text>
-        </View>
-        <View style={styles.pulse}><Text style={styles.pulseText}>✳</Text></View>
-      </View>
       {needsSetup ? (
         <Pressable onPress={() => void lain.prepare()} disabled={busy} style={styles.prepare}>
           {busy ? <ActivityIndicator color={C.cyan} /> : <Text style={styles.prepareIcon}>↓</Text>}
@@ -91,6 +85,11 @@ function ModelCard({ hidden }: { hidden: boolean }) {
           <View style={styles.status}>
             <View style={[styles.statusDot, { backgroundColor: statusColor(status) }]} />
             <Text style={styles.statusText}>{statusLabel(status)}</Text>
+            {status === 'ready' && !lain.pending && (
+              <Pressable onPress={() => void lain.catchUp()} style={styles.missed} accessibilityRole="button" accessibilityLabel="What did I miss? Lain sums up the Wired's new signals">
+                <Text style={styles.missedText}>⟲</Text>
+              </Pressable>
+            )}
             <Pressable onPress={() => void lain.toggleListening()} accessibilityLabel={status === 'listening' ? 'Stop listening' : status === 'speaking' ? 'Stop Lain speaking' : 'Talk'} style={styles.mic}><Text style={styles.micText}>{status === 'listening' || status === 'speaking' ? '■' : '⌁'}</Text></Pressable>
           </View>
           {lain.pending && (status === 'ready' || status === 'speaking') && (
@@ -114,16 +113,6 @@ function ModelCard({ hidden }: { hidden: boolean }) {
               <Text style={styles.chevron}>›</Text>
             </Pressable>
           )}
-          {status === 'ready' && !lain.pending && (
-            <Pressable onPress={() => void lain.catchUp()} style={styles.catchUp} accessibilityRole="button" accessibilityLabel="Ask Lain what you missed in the Wired">
-              <Text style={styles.catchUpIcon}>⟲</Text>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.prepareTitle}>What did I miss?</Text>
-                <Text style={styles.prepareDetail}>Lain reads the Wired’s new signals and sums them up, on device</Text>
-              </View>
-              <Text style={styles.chevron}>›</Text>
-            </Pressable>
-          )}
           {lain.voice !== 'ready' && (
             <Pressable onPress={() => void lain.downloadVoice()} disabled={lain.voice === 'downloading'} style={styles.prepare}>
               {lain.voice === 'downloading' ? <ActivityIndicator color={C.pink} /> : <Text style={[styles.prepareIcon, { color: C.pink }]}>◉</Text>}
@@ -134,17 +123,52 @@ function ModelCard({ hidden }: { hidden: boolean }) {
               <Text style={styles.chevron}>›</Text>
             </Pressable>
           )}
-          {lain.messages.slice(-4).map((message) => (
-            <View key={message.id} style={[styles.bubble, message.role === 'you' ? styles.bubbleYou : styles.bubbleLain]}>
-              <Text style={styles.bubbleRole}>{message.role === 'you' ? 'YOU' : 'LAIN'}</Text>
-              {firstExternalMediaUrl(message.text) ? <View style={styles.linkMedia}><ExternalMedia url={firstExternalMediaUrl(message.text)!} /></View> : null}
-              <Text style={styles.bubbleText}>{message.text}</Text>
-            </View>
-          ))}
+          <Bubbles />
         </>
       )}
       {lain.error ? <Text style={styles.error}>{lain.error}</Text> : null}
     </View>
+  );
+}
+
+/** The conversation: the only part of the tab that scrolls. Starts at the newest message and follows
+ * new ones, unless you've scrolled up to read. */
+const SHOWN = 200;
+function Bubbles() {
+  const { messages } = useLain();
+  const scrollRef = useRef<ScrollHandle>(null);
+  const atBottom = useRef(true);
+  const placed = useRef(false);
+  if (!messages.length) return null;
+  return (
+    <ScrollView
+      ref={scrollRef}
+      style={styles.bubbles}
+      contentContainerStyle={styles.bubblesContent}
+      nestedScrollEnabled
+      keyboardShouldPersistTaps="always"
+      keyboardDismissMode="none"
+      showsVerticalScrollIndicator={false}
+      scrollEventThrottle={16}
+      // Only your own drags decide whether it keeps following the newest message: its own scrolling
+      // (the chat loads in several steps) must not count as "you scrolled up".
+      onScrollBeginDrag={() => { atBottom.current = false; }}
+      onScrollEndDrag={(event) => { atBottom.current = isAtBottom(event.nativeEvent); }}
+      onMomentumScrollEnd={(event) => { atBottom.current = isAtBottom(event.nativeEvent); }}
+      onContentSizeChange={() => {
+        if (!atBottom.current) return;
+        scrollRef.current?.scrollToEnd({ animated: placed.current });
+        placed.current = true;
+      }}
+    >
+      {messages.slice(-SHOWN).map((message) => (
+        <View key={message.id} style={[styles.bubble, message.role === 'you' ? styles.bubbleYou : styles.bubbleLain]}>
+          <Text style={styles.bubbleRole}>{message.role === 'you' ? 'YOU' : 'LAIN'}</Text>
+          {firstExternalMediaUrl(message.text) ? <View style={styles.linkMedia}><ExternalMedia url={firstExternalMediaUrl(message.text)!} /></View> : null}
+          <Text style={styles.bubbleText}>{message.text}</Text>
+        </View>
+      ))}
+    </ScrollView>
   );
 }
 
@@ -164,9 +188,11 @@ function LainComposer({ compact }: { compact: boolean }) {
 }
 
 const styles = themedStyles(() => StyleSheet.create({
-  compactContent: { flexGrow: 1, paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0 },
-  compactStage: { flex: 1, height: '100%', maxHeight: '100%', minHeight: 0, flexDirection: 'row', alignItems: 'stretch', overflow: 'hidden' },
-  frame: { borderRadius: 18, overflow: 'hidden', backgroundColor: C.panelDeep, borderWidth: 1, borderColor: C.lineStrong, shadowColor: C.violet, shadowOpacity: 0.2, shadowRadius: 16 },
+  // The tab doesn't scroll: the avatar and the card's controls stay put, the bubbles fill the rest.
+  screen: { flex: 1, backgroundColor: C.bg, paddingHorizontal: 20, paddingTop: 21, paddingBottom: 10 },
+  compactContent: { paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0 },
+  compactStage: { flex: 1, minHeight: 0, flexDirection: 'row', alignItems: 'stretch', overflow: 'hidden' },
+  frame: { marginBottom: 13, borderRadius: 18, overflow: 'hidden', backgroundColor: C.panelDeep, borderWidth: 1, borderColor: C.lineStrong, shadowColor: C.violet, shadowOpacity: 0.2, shadowRadius: 16 },
   compactFrame: { flex: 1, width: 0, height: '100%', maxHeight: '100%', minHeight: 0, marginBottom: 0, borderRadius: 0, borderWidth: 0 },
   wiredFrame: { backgroundColor: C.panelDeep, borderColor: C.lineStrong },
   meta: { position: 'absolute', zIndex: 2, left: 14, right: 14, top: 14, flexDirection: 'row', justifyContent: 'space-between' },
@@ -175,12 +201,7 @@ const styles = themedStyles(() => StyleSheet.create({
   caption: { position: 'absolute', zIndex: 2, bottom: 12, left: 14, right: 14, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
   name: { color: '#fff', fontSize: 20, fontWeight: '700', textShadowColor: C.pink, textShadowRadius: 12 },
   hint: { color: C.violet, fontSize: 7, letterSpacing: 1.2 },
-  card: { backgroundColor: C.panel, borderWidth: 1, borderColor: C.lineStrong, borderRadius: 17, padding: 15, marginBottom: 13, shadowColor: C.violet, shadowOpacity: 0.12, shadowRadius: 12 },
-  cardHead: { flexDirection: 'row', alignItems: 'center' },
-  cardTitle: { color: C.ink, fontSize: 18, fontWeight: '700', marginTop: 6 },
-  cardCopy: { color: C.muted, fontSize: 10, lineHeight: 15, marginTop: 5, maxWidth: 245 },
-  pulse: { width: 38, height: 38, borderRadius: 13, backgroundColor: C.panelRaised, borderWidth: 1, borderColor: C.lineStrong, alignItems: 'center', justifyContent: 'center' },
-  pulseText: { fontSize: 22, color: C.pink },
+  card: { flexShrink: 1, minHeight: 0, backgroundColor: C.panel, borderWidth: 1, borderColor: C.lineStrong, borderRadius: 17, padding: 15, marginBottom: 13, shadowColor: C.violet, shadowOpacity: 0.12, shadowRadius: 12 },
   prepare: { minHeight: 58, backgroundColor: C.panelRaised, borderWidth: 1, borderColor: C.lineStrong, borderRadius: 12, marginTop: 15, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center', gap: 11 },
   prepareIcon: { color: C.cyan, fontSize: 20, fontWeight: '700' },
   prepareTitle: { color: C.ink, fontSize: 11, fontWeight: '700' },
@@ -196,11 +217,16 @@ const styles = themedStyles(() => StyleSheet.create({
   confirmYes: { borderColor: C.pink, backgroundColor: C.panelRaised },
   confirmNoText: { color: C.muted, fontSize: 9, letterSpacing: 1.4, fontWeight: '800' },
   confirmYesText: { color: C.pink, fontSize: 9, letterSpacing: 1.4, fontWeight: '800' },
-  status: { height: 38, flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 14, borderTopWidth: 1, borderColor: C.line, paddingTop: 11 },
+  status: { height: 32, flexDirection: 'row', alignItems: 'center', gap: 7 },
   statusDot: { width: 7, height: 7, borderRadius: 5 },
   statusText: { color: C.muted, fontSize: 8, fontWeight: '700', letterSpacing: 1, flex: 1 },
   mic: { height: 32, width: 32, borderRadius: 10, backgroundColor: C.panelRaised, borderWidth: 1, borderColor: C.pink, alignItems: 'center', justifyContent: 'center' },
   micText: { color: C.pink, fontSize: 21 },
+  // "What did I miss?": a small button beside the mic.
+  missed: { height: 32, width: 32, borderRadius: 10, backgroundColor: C.panelRaised, borderWidth: 1, borderColor: C.violet, alignItems: 'center', justifyContent: 'center' },
+  missedText: { color: C.violet, fontSize: 18, fontWeight: '700' },
+  bubbles: { flexShrink: 1, minHeight: 0, marginTop: 4 },
+  bubblesContent: { paddingBottom: 4 },
   bubble: { maxWidth: '92%', padding: 11, borderRadius: 12, marginTop: 9 },
   bubbleYou: { alignSelf: 'flex-end', backgroundColor: C.panelRaised, borderWidth: 1, borderColor: C.lineStrong },
   bubbleLain: { alignSelf: 'flex-start', backgroundColor: C.panelDeep, borderWidth: 1, borderColor: C.lineStrong },

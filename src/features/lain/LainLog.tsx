@@ -37,7 +37,10 @@ export function LainLog({ hidden }: { hidden: boolean }) {
         keyboardShouldPersistTaps="always"
         keyboardDismissMode="none"
         showsVerticalScrollIndicator={false}
-        onScroll={(event) => { atBottom.current = isAtBottom(event.nativeEvent); }}
+        // Only your own drags stop it following the newest message (see LainScreen Bubbles).
+        onScrollBeginDrag={() => { atBottom.current = false; }}
+        onScrollEndDrag={(event) => { atBottom.current = isAtBottom(event.nativeEvent); }}
+        onMomentumScrollEnd={(event) => { atBottom.current = isAtBottom(event.nativeEvent); }}
         scrollEventThrottle={16}
         onContentSizeChange={() => { if (atBottom.current) scrollRef.current?.scrollToEnd({ animated: true }); }}
       >
