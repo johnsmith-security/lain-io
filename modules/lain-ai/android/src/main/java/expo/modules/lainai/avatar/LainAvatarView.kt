@@ -10,7 +10,7 @@ import kotlin.math.abs
 
 /**
  * The native avatar inside the app (docs/PLAN-3d-widget.md, phase 6): the same Filament renderer as
- * the panel and wallpaper, so Android has one animation implementation. A horizontal drag turns her
+ * the panel and widget, so Android has one animation implementation. A horizontal drag turns her
  * and she eases to a stop, like the Three.js view; vertical drags are left to the page.
  */
 class LainAvatarView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {

@@ -62,7 +62,7 @@ fun lipRig(s: Skeleton, rig: RigConfig): ((Double, Double) -> Unit)? {
 
 /**
  * The mouth smoothing from AvatarScene (fast open, slower close, eased shape). rig.json gives the
- * per-frame factors at 60 fps; [dt] scales them so 30 fps (the wallpaper) moves the same.
+ * per-frame factors at 60 fps; [dt] scales them so a lower frame rate moves the same.
  */
 class MouthSmoother(private val rig: RigConfig) {
   var open = 0.0; private set

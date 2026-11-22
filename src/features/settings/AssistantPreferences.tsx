@@ -4,7 +4,7 @@ import { themedStyles } from '../../theme/themedStyles';
 // lists are shown here, inline, and each item can be deleted.
 import React, { useEffect, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
-import { LainAi, type SurfaceStatus, type WallpaperSide } from '../../../modules/lain-ai/src';
+import { LainAi, type SurfaceStatus } from '../../../modules/lain-ai/src';
 import { useLainMemory, useLainReminders } from '../../db/hooks';
 import { getDb, type Settings } from '../../db/native';
 import { showError } from '../../lib/alerts';
@@ -19,9 +19,8 @@ const BRIEF_TIMES = ['', '07:00', '07:30', '08:00', '09:00'];
 /** "Keep Lain loaded": minutes after the last use; 0 = always. */
 const KEEP_WARM = [0, 60, 10];
 const keepWarmLabel = (m: number) => (m === 0 ? 'ALWAYS' : m >= 60 ? `${m / 60} H` : `${m} MIN`);
-const SIDES: WallpaperSide[] = ['right', 'left', 'center'];
 
-/** Lain outside the app (docs/PLAN-3d-widget.md): wallpaper and widget, refreshed on return from Android's screens. */
+/** Lain outside the app (docs/PLAN-3d-widget.md): the widget, refreshed on return from Android's screens. */
 function useSurfaceStatus(): [SurfaceStatus | null, () => void] {
   const read = () => { try { return LainAi?.getSurfaceStatus?.() ?? null; } catch { return null; } };
   const [status, setStatus] = useState(read);
@@ -78,26 +77,6 @@ export function AssistantChoice({ settings, save }: { settings: Settings | null;
         ) : null}
  {surfaces ? (
           <>
-            <SettingLink
-              label="Live wallpaper"
-              value={surfaces.wallpaper ? 'LAIN · ON' : 'SET UP'}
-              onPress={() => { LainAi?.openLiveWallpaper?.().catch(showError('Live wallpaper', 'This phone has no live wallpaper picker.')); }}
-            />
-            {surfaces.wallpaper ? (
-              <SettingLink
-                label="Wallpaper shows"
-                value={`${surfaces.wallpaperBust ? 'HEAD AND SHOULDERS' : 'FULL BODY'} · ${surfaces.wallpaperSide.toUpperCase()}`}
-                onPress={() => {
-                  // Full right → full left → full centre → bust right → bust left → bust centre → …
-                  const i = SIDES.indexOf(surfaces.wallpaperSide);
-                  const wrap = i === SIDES.length - 1;
-                  LainAi?.setWallpaperFraming?.({ side: SIDES[(i + 1) % SIDES.length], bust: wrap ? !surfaces.wallpaperBust : surfaces.wallpaperBust });
-                  refreshSurfaces();
-                }}
-              />
-            ) : (
-              <Text style={styles.inline}>She stands on your home screen behind the icons. Double-tap her to talk.</Text>
-            )}
             <SettingLink
               label="Widget"
               value={surfaces.widgets ? `${surfaces.widgets} ON HOME SCREEN` : 'ADD'}

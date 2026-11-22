@@ -9,7 +9,7 @@ import kotlin.math.pow
 /**
  * The stage colours (the app's theme: panelDeep, pink, cyan, line, lineStrong) and look. The app
  * sends them whenever the theme changes (LainAi.setAvatarLook); the services read them from here,
- * so the overlay, wallpaper and widget match the app even when it isn't running.
+ * so the overlay and widget match the app even when it isn't running.
  */
 data class AvatarLook(
   val clear: String = "#100a1b",

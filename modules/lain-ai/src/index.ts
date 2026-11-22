@@ -8,8 +8,7 @@ export type ModelDownloadProgress = { downloadedBytes: number; totalBytes: numbe
 export type VoiceEffect = 'wired' | 'clean';
 export type CalendarEvent = { title: string; start: number; end: number; allDay: boolean; location: string | null };
 export type AvatarLook = { clear: string; pink: string; cyan: string; line: string; lineStrong: string; ink: string; muted: string; panel: string; style: 'vaporwave' | 'wired' };
-export type WallpaperSide = 'left' | 'center' | 'right';
-export type SurfaceStatus = { overlay: boolean; wallpaper: boolean; widgets: number; canPinWidget: boolean; wallpaperBust: boolean; wallpaperSide: WallpaperSide };
+export type SurfaceStatus = { overlay: boolean; widgets: number; canPinWidget: boolean };
 export type NativeSpeechState = { state: 'idle' | 'listening' | 'processing' | 'speaking' };
 
 type LainAiNative = {
@@ -61,20 +60,17 @@ type LainAiNative = {
   generateStream?(prompt: string, speak: boolean): Promise<{ text: string; spoken: boolean }>;
   /** A spoken conversation is going on in the Lain tab: she can be interrupted by voice. */
   setInterruptible?(on: boolean): boolean;
-  /** The Lain tab's status, so the panel, wallpaper and widget show the same Lain. */
+  /** The Lain tab's status, so the panel and widget show the same Lain. */
   setAppActivity?(status: string): boolean;
   /** The chosen model's persona, for requests made while the app isn't running. */
   setBasePrompt?(prompt: string): boolean;
   getBasePrompt?(): string | null;
-  /** The theme's colours for the native avatar (overlay, wallpaper, widget). */
+  /** The theme's colours for the native avatar (overlay, widget). */
   setAvatarLook?(look: AvatarLook): boolean;
   /** Minutes the model stays loaded after the last use; 0 = always. */
   getKeepWarm?(): number;
   setKeepWarm?(minutes: number): boolean;
   getSurfaceStatus?(): SurfaceStatus;
-  setWallpaperFraming?(framing: { bust?: boolean; side?: WallpaperSide }): boolean;
-  /** Android's live wallpaper preview with Lain chosen; the user confirms there. */
-  openLiveWallpaper?(): Promise<boolean>;
   /** Asks the launcher to add Lain's widget. False when the launcher can't. */
   pinWidget?(): Promise<boolean>;
   // ---- Phone controls (PhoneControl.kt; native build from 2026-11-22) ----

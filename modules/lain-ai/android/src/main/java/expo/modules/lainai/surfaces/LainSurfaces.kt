@@ -1,7 +1,6 @@
 package expo.modules.lainai.surfaces
 
 import android.app.Activity
-import android.app.WallpaperManager
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
@@ -23,8 +22,8 @@ private const val TAG = "LainSurfaces"
 private const val PREFS = "lain_avatar"
 
 /**
- * Lain outside the app (docs/PLAN-3d-widget.md): the wallpaper's framing, the widget's pictures and
- * updates, and the app's controls for both (LainAiModule: getSurfaceStatus, openLiveWallpaper, ...).
+ * Lain outside the app (docs/PLAN-3d-widget.md): the widget's pictures and updates, and the app's
+ * controls for it (LainAiModule: getSurfaceStatus, pinWidget).
  */
 object LainSurfaces {
   private val main = Handler(Looper.getMainLooper())
@@ -47,7 +46,7 @@ object LainSurfaces {
 
   fun onChange(listener: () -> Unit): () -> Unit { changes += listener; return { changes -= listener } }
 
-  /** True while the assistant panel is on screen: the widget and wallpaper hide their Lain. */
+  /** True while the assistant panel is on screen: the widget hides its Lain. */
   @Volatile var panelOpen = false
     private set
   fun setPanelOpen(context: Context, open: Boolean) {
@@ -57,49 +56,10 @@ object LainSurfaces {
     LainWidget.requestUpdate(context.applicationContext)
   }
 
-  /** The theme changed in the app: repaint the wallpaper and the widget's pictures. */
+  /** The theme changed in the app: repaint the widget's pictures. */
   fun lookChanged(context: Context) {
     changes.forEach { it() }
     if (widgetIds(context).isNotEmpty()) renderWidgetFrames(context)
-  }
-
-  // ---------------- wallpaper ----------------
-
-  fun wallpaperFraming(context: Context): Framing {
-    val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    val bust = p.getBoolean("wallpaperBust", false)
-    val side = when (p.getString("wallpaperSide", "right")) { "left" -> -1.0; "center" -> 0.0; else -> 1.0 }
-    // Low and to one side, so the clock and the icons don't cover her face.
-    return if (bust) Framing(bust = true, shiftX = side * 0.45, shiftY = 0.2, zoom = 0.6, span = 0.5)
-    else Framing(bust = false, shiftX = side * 0.45, shiftY = 0.14, zoom = 0.5)
-  }
-
-  fun setWallpaperFraming(context: Context, framing: Map<String, Any?>) {
-    val edit = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-    (framing["bust"] as? Boolean)?.let { edit.putBoolean("wallpaperBust", it) }
-    (framing["side"] as? String)?.takeIf { it in setOf("left", "center", "right") }?.let { edit.putString("wallpaperSide", it) }
-    edit.apply()
-    changes.forEach { it() }
-  }
-
-  private fun wallpaperComponent(context: Context) = ComponentName(context, LainWallpaperService::class.java)
-
-  fun isWallpaperActive(context: Context): Boolean = runCatching {
-    WallpaperManager.getInstance(context).wallpaperInfo?.component == wallpaperComponent(context)
-  }.getOrDefault(false)
-
-  /** Android's own preview screen with Lain already chosen; the user confirms there. */
-  fun openWallpaperPicker(context: Context, activity: Activity?) {
-    val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
-      .putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, wallpaperComponent(context))
-    val fallback = Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER)
-    for (candidate in listOf(intent, fallback)) {
-      try {
-        if (activity != null) activity.startActivity(candidate) else context.startActivity(candidate.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        return
-      } catch (error: Throwable) { Log.w(TAG, "wallpaper picker: ${error.message}") }
-    }
-    throw IllegalStateException("This phone has no live wallpaper picker.")
   }
 
   // ---------------- widget ----------------
@@ -172,11 +132,8 @@ object LainSurfaces {
     val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     return mapOf(
       "overlay" to (expo.modules.lainai.overlay.LainInteractionService.current != null),
-      "wallpaper" to isWallpaperActive(context),
       "widgets" to widgetIds(context).size,
       "canPinWidget" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && AppWidgetManager.getInstance(context).isRequestPinAppWidgetSupported),
-      "wallpaperBust" to p.getBoolean("wallpaperBust", false),
-      "wallpaperSide" to (p.getString("wallpaperSide", "right") ?: "right"),
     )
   }
 }

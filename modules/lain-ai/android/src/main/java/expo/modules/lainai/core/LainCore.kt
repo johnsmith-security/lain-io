@@ -69,7 +69,7 @@ data class CoreReply(val answer: String, val pending: String?, val ran: List<Str
 
 /**
  * Lain's model, voice and microphone, for the whole process (docs/PLAN-3d-widget.md, phase 2).
- * The React module (LainAiModule), the overlay and the wallpaper all use this one instance, so the
+ * The React module (LainAiModule), the overlay and the widget all use this one instance, so the
  * model stays loaded across them and the services can use it while the app isn't open.
  */
 object LainCore {

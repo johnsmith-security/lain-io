@@ -32,7 +32,7 @@ class LainAiModule : Module() {
   /** One voice download/unpack at a time; a second caller waits and then finds it installed. */
   private val voiceInstall = Mutex()
 
-  // The model, voice and microphone live in LainCore (shared with the overlay, wallpaper and
+  // The model, voice and microphone live in LainCore (shared with the overlay and
   // widget, docs/PLAN-3d-widget.md); this module is the app's door to them. Speech results the
   // overlay asked for stay with the overlay.
   private val forward = LainCore.Listener { name, body, owner ->
@@ -237,7 +237,7 @@ class LainAiModule : Module() {
       LainCore.reply(id, answer, pending, ran ?: emptyList(), spoken == true); true
     }
 
-    /** The app's status (LainProvider), so the overlay, wallpaper and widget show the same Lain. */
+    /** The app's status (LainProvider), so the overlay and widget show the same Lain. */
     Function("setAppActivity") { status: String -> LainCore.setAppActivity(status); true }
 
     /** The chosen model's persona, for requests made while the app isn't running. */
@@ -259,12 +259,6 @@ class LainAiModule : Module() {
     Function("setKeepWarm") { minutes: Int -> LainCore.keepWarmMinutes = minutes; true }
 
     Function("getSurfaceStatus") { LainSurfaces.status(context()) }
-    Function("setWallpaperFraming") { framing: Map<String, Any?> -> LainSurfaces.setWallpaperFraming(context(), framing); true }
-
-    AsyncFunction("openLiveWallpaper") {
-      LainSurfaces.openWallpaperPicker(context(), appContext.currentActivity); true
-    }.runOnQueue(Queues.MAIN)
-
     AsyncFunction("pinWidget") { LainSurfaces.pinWidget(context()) }.runOnQueue(Queues.MAIN)
 
     OnDestroy {

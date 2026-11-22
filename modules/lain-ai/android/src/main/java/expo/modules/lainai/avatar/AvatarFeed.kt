@@ -3,7 +3,7 @@ package expo.modules.lainai.avatar
 import java.util.concurrent.CopyOnWriteArraySet
 
 /**
- * What every native avatar shows (overlay, live wallpaper, widget, in-app view): Lain's activity
+ * What every native avatar shows (overlay, widget, in-app view): Lain's activity
  * and the voice's mouth track. LainCore writes it; renderers read it every frame.
  */
 object AvatarFeed {

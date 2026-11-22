@@ -20,7 +20,7 @@ private const val TAG = "LainOverlay"
  */
 class LainInteractionService : VoiceInteractionService() {
   companion object {
-    /** The running service while Lain is the assistant (the widget and wallpaper open the panel through it). */
+    /** The running service while Lain is the assistant (the widget opens the panel through it). */
     @Volatile var current: LainInteractionService? = null
       private set
 

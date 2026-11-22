@@ -1,5 +1,5 @@
 // The native avatar (Filament) for the Lain tab on Android (docs/PLAN-3d-widget.md, phase 6): the
-// same renderer and animation as the assistant panel, the live wallpaper and the widget. It reads
+// same renderer and animation as the assistant panel and the widget. It reads
 // Lain's state and her voice's mouth track natively, so it needs no props beyond its size.
 import React from 'react';
 import { Platform, StyleSheet, View, type ViewProps } from 'react-native';

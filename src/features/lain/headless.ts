@@ -1,5 +1,5 @@
 // Lain answering from outside the app (docs/PLAN-3d-widget.md §2): the assistant panel over other
-// apps, which the widget and the wallpaper open too. The native side (LainCore.ask) sends each
+// apps, which the widget opens too. The native side (LainCore.ask) sends each
 // request here, starting the JS runtime first if the app isn't running, so it needs no screen:
 // it is imported by index.js before the app itself. The conversation is the same as the Lain tab's
 // (brain.ts) and is saved to the same chat, so it shows up there.

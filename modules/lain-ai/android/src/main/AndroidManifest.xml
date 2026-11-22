@@ -23,8 +23,6 @@
       <category android:name="android.intent.category.LAUNCHER" />
     </intent>
   </queries>
-  <!-- The live wallpaper needs this feature; phones without it simply don't offer the wallpaper. -->
-  <uses-feature android:name="android.software.live_wallpaper" android:required="false" />
 
   <application>
     <uses-native-library android:name="libvndksupport.so" android:required="false" />
@@ -82,18 +80,6 @@
         <category android:name="android.intent.category.DEFAULT" />
       </intent-filter>
       <meta-data android:name="android.speech" android:resource="@xml/lain_recognition" />
-    </service>
-
-    <!-- The live wallpaper. -->
-    <service
-      android:name="expo.modules.lainai.surfaces.LainWallpaperService"
-      android:exported="true"
-      android:label="@string/lain_wallpaper_label"
-      android:permission="android.permission.BIND_WALLPAPER">
-      <intent-filter>
-        <action android:name="android.service.wallpaper.WallpaperService" />
-      </intent-filter>
-      <meta-data android:name="android.service.wallpaper" android:resource="@xml/lain_wallpaper" />
     </service>
 
     <!-- Lain reads and replies to notifications once the user allows "Notification access". -->

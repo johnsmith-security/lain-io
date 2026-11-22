@@ -41,7 +41,7 @@ import kotlin.math.tan
 private const val TAG = "LainAvatar"
 
 /**
- * One Filament engine for the process, shared by every avatar (overlay, wallpaper, widget, the
+ * One Filament engine for the process, shared by every avatar (overlay, widget, the
  * in-app view). Filament isn't thread-safe: everything here runs on the main thread.
  */
 internal object Filament {
@@ -84,13 +84,13 @@ internal object Filament {
 /**
  * How she is framed. FULL: her whole body (the app's framing). BUST: head and shoulders.
  * [shiftX]/[shiftY] move her on screen (−1…1, a fraction of the half-width/half-height), so
- * the wallpaper can stand her low and to one side.
+ * a tall view can stand her low and to one side.
  */
 data class Framing(val bust: Boolean = false, val shiftX: Double = 0.0, val shiftY: Double = 0.0, val zoom: Double = 1.0, val span: Double = 0.24)
 
 /**
  * Lain rendered natively with Filament, posed by the ports of idle.ts and face.ts, driven by
- * [AvatarFeed]. Attach it to a SurfaceView, TextureView or SurfaceHolder (the wallpaper).
+ * [AvatarFeed]. Attach it to a SurfaceView or TextureView.
  */
 class AvatarRenderer(private val context: Context, framing: Framing = Framing(), private val transparent: Boolean = false, look: AvatarLook? = null) {
   private val engine = Filament.acquire()
@@ -131,9 +131,9 @@ class AvatarRenderer(private val context: Context, framing: Framing = Framing(),
 
   var framing: Framing = framing
     set(value) { field = value; fitCamera() }
-  /** Turn about her vertical axis (radians): drag to spin, wallpaper parallax. */
+  /** Turn about her vertical axis (radians): drag to spin. */
   var yaw = 0.0
-  /** Frames per second at most (the wallpaper idles at 20). */
+  /** Frames per second at most. */
   var maxFps = 60
   var look: AvatarLook = look ?: AvatarLook.load(context)
     set(value) { field = value; applyLook() }
@@ -314,7 +314,7 @@ class AvatarRenderer(private val context: Context, framing: Framing = Framing(),
       val y = headY + fittedHeight * 0.085 - frameHeight / 2
       y to (max((frameHeight / 2) / tan(vertical / 2), (frameHeight * 0.55) / tan(horizontal / 2)) + spinRadius * 0.3)
     } else if (aspect < 0.8) {
-      // A tall screen (the wallpaper): fit her height; she only turns a little there.
+      // A tall view: fit her height; she only turns a little there.
       0.0 to (((fittedHeight / 2) / tan(vertical / 2) * 1.08 + spinRadius * 0.5) / f.zoom)
     } else {
       0.0 to ((max((fittedHeight / 2) / tan(vertical / 2), spinRadius / tan(horizontal / 2)) * 1.08 + spinRadius) / f.zoom)

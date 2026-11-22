@@ -181,7 +181,7 @@ The morning brief opens with the weather when location is allowed. `assistant/kn
 
 ## 4. Later steps (not built)
 
-4. **VoiceInteractionService.** Planned in detail, together with the 3D overlay, the live wallpaper and the widget, in [PLAN-3d-widget.md](PLAN-3d-widget.md). It replaces the trampoline activity:
+4. **VoiceInteractionService.** Planned in detail, together with the 3D overlay and the widget, in [PLAN-3d-widget.md](PLAN-3d-widget.md). It replaces the trampoline activity:
    - Lain opens as an overlay over the current app, and the model is kept warm by the bound service.
    - With the user's consent, it receives the current screen (`AssistStructure` and a screenshot) for "what's this?" and "reply to this".
    - It is reviewed strictly on Google Play; it needs a clear explanation and an opt-in.

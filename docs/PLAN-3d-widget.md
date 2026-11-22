@@ -1,6 +1,6 @@
 # Lain outside the app: overlay, live wallpaper and widget
 
-Status: **built** (2026-11-21), installed on the test Pixel, being tested. Phases 0–6 are done.
+Status: **built** (2026-11-21). **The live wallpaper (phase 4) was removed on 2026-11-22 at the user's request**; its plan stays below for the record., installed on the test Pixel, being tested. Phases 0–6 are done.
 Deviations found while building:
 - Filament allows 256 bones per skin and the rig has 259, so `scripts/native-glb.mjs` writes `assets/avatar/lain-native.glb` with the 182 joints that carry weight (nodes unchanged, so the parity test still applies).
 - Over the lock screen, private or acting tools refuse with "unlock first" rather than calling `requestDismissKeyguard`.

@@ -349,7 +349,7 @@ export function LainProvider({ children }: { children: React.ReactNode }) {
   }, [session, reminders, remindersSettled]);
   useEffect(() => { if (session) syncBrief(settings?.morningBrief); }, [session, settings?.morningBrief]);
 
-  // Lain outside the app (docs/PLAN-3d-widget.md): the panel, wallpaper and widget show the same
+  // Lain outside the app (docs/PLAN-3d-widget.md): the panel and widget show the same
   // Lain as this tab, in this theme, and answer with this model's persona when the app is closed.
   useEffect(() => { LainAi?.setAppActivity?.(status); }, [status]);
   useEffect(() => { LainAi?.setBasePrompt?.(model.systemPrompt); }, [model.systemPrompt]);

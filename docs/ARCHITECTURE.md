@@ -11,7 +11,7 @@ modules/lain-ai/                 native Expo module: Gemma 4 E2B (LiteRT-LM), sp
   avatar/                        native Lain (Filament): Skeleton, Idle + Face (ports of idle.ts, face.ts),
                                  AvatarRenderer, AvatarFeed (state + mouth), AvatarPreviewActivity (adb only)
   overlay/                       the assistant panel: LainInteractionService, LainSession, recognition service
-  surfaces/                      live wallpaper (LainWallpaperService), widget (LainWidget), LainSurfaces
+  surfaces/                      widget (LainWidget), LainSurfaces
                                  (PLAN-3d-widget.md); src/test: AvatarParityTest vs tests/avatar-golden.ts
 relay/                           Gun relay + registrar + moderation + media service (Node)
 tests/db.e2e.ts                  end-to-end test of src/db against a real relay (npm run test:db)
@@ -37,7 +37,7 @@ src/
                 context (system prompt, morning brief), notices (reminders + brief notifications), when (times)
     friends/    FriendsScreen, ConversationRow, FriendRow
     messages/   ChatScreen, ChatComposer, MessageBubble, DmMediaTile, useChatActions (menus)
-    settings/   SettingsScreen, SettingRows, LainPreferences, AssistantPreferences (assistant, wallpaper, widget, brief, memory)
+    settings/   SettingsScreen, SettingRows, LainPreferences, AssistantPreferences (assistant, widget, notifications, brief, memory)
 
   ui/                            shared building blocks, no data access except AvatarFace and OnlineDot
     Brand, Button, Eyebrow, Header, TabBar, ScreenTitle, ScreenScroll, SendButton, AvatarFace, OnlineDot
