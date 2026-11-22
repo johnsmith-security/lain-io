@@ -17,12 +17,18 @@ export type Pending = { call: ToolCall; question: string };
 /** What the user sees and hears, plus the tools that ran (for the chat log). */
 export type Turn = { answer: string; pending?: Pending; ran: string[] };
 
-const result = (name: string, value: unknown) => `RESULT ${name}: ${JSON.stringify(value).slice(0, 2400)}`;
+/**
+ * What a tool returned, for the model. A small model tends to narrate it ("the result indicates…")
+ * or retell facts loosely ("eighteen seventy and eighty-eighty-nine" for 1887 to 1889), so the
+ * line after it says how to use it.
+ */
+export const ANSWER_FROM_IT = '[Answer the user from this now, in your own words and in one to three short sentences. Never mention the result, the tool, the lookup or the search. Copy names, numbers and years exactly, as digits.]';
+const result = (name: string, value: unknown) => `RESULT ${name}: ${JSON.stringify(value).slice(0, 2400)}\n${ANSWER_FROM_IT}`;
 const failure = (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) });
 
 /** "I am starting a timer…", "I have muted…": an action claimed without a tool call. */
 const CLAIMS = /\b(i'?m|i am|i have|i'?ve|i will|i'?ll|i'?m going to|let me|okay,? i)\b.{0,30}\b(set|setting|start|starting|started|turn|turning|turned|switch|switching|call|calling|called|initiat\w*|play|playing|mut\w*|remind\w*|remember\w*|forg[eo]t\w*|open\w*|add\w*|snooz\w*|skip\w*|dial\w*|text\w*|send\w*|post\w*|creat\w*|schedul\w*|launch\w*|navigat\w*)\b/i;
-const NUDGE = '[You did not call a tool. If the user asked you to do one of the listed things, reply now with ONLY the CALL line. Otherwise give your answer again.]';
+export const NUDGE = '[You did not call a tool. If the user asked you to do one of the listed things, reply now with ONLY the CALL line. Otherwise give your answer again.]';
 
 /**
  * The model's first reply to a message. When tools were offered and it claims an action instead of

@@ -138,3 +138,83 @@ export async function wikipedia(topic: string, lang = 'en'): Promise<Article | n
     url: page.content_urls?.desktop?.page ?? `${base}/wiki/${key}`,
   };
 }
+
+// ---------------- web search (DuckDuckGo Instant Answers) ----------------
+// Free, no key, no account. Only the search words go to DuckDuckGo. It answers well-known topics
+// (a summary, usually Wikipedia's, plus an infobox of facts) and has no result lists: anything
+// recent, local or niche comes back empty, and Lain says so.
+
+export type WebAnswer = {
+  found: boolean;
+  query: string;
+  title?: string;
+  /** "Capital: Canberra" when the question asked for one fact ("the capital of Australia"). */
+  answer?: string;
+  summary?: string;
+  /** Short facts from the infobox ("Currency: Australian dollar ($)"). */
+  facts?: string[];
+  /** When the words name several things: what they could be. */
+  options?: string[];
+  source?: string;
+  url?: string;
+};
+
+const QUESTION = /^(?:(?:hey|ok|okay)\s+)?(?:(?:lain|lane|elaine)\b[,!:]?\s*)?(?:(?:can|could|would|will) you\s+|please\s+)*(?:search (?:the web|online|the internet|duckduckgo|google)? ?(?:for )?|google |look up |find (?:out )?|tell me |do you know )?(?:what|who|which|where)?(?:'s| is| are| was| were)?\s*/i;
+
+/** "what's the capital of Australia?" → { words: "capital of australia", field: "capital", subject: "australia" } */
+export function searchWords(raw: string): { words: string; field?: string; subject?: string } {
+  const words = raw.trim().replace(/[?!.]+$/, '')
+    .replace(QUESTION, '')
+    .replace(/\s+(?:on|in|from|using) (?:the )?(?:web|internet|duckduckgo|google)\b.*$/i, '')
+    .replace(/^(?:the|a|an)\s+/i, '')
+    .trim();
+  const of = /^([\w' -]{2,30}?) of (?:the )?(.{2,60})$/i.exec(words);
+  return of ? { words, field: of[1].trim().toLowerCase(), subject: of[2].trim() } : { words };
+}
+
+/** Infobox rows worth saying: text values, not ids, profiles or map links. */
+function infoboxFacts(box: any): Array<{ label: string; value: string }> {
+  const rows: any[] = Array.isArray(box?.content) ? box.content : [];
+  return rows
+    .filter((r) => typeof r?.label === 'string' && typeof r?.value === 'string' && r.value.length <= 160)
+    .filter((r) => !/(\bid\b|ID$|profile|aliases|wikidata label|wikidata id|instance of)/i.test(r.label))
+    .map((r) => ({ label: r.label === 'Wikidata description' ? 'Description' : r.label, value: r.value.trim() }));
+}
+
+async function instantAnswer(q: string): Promise<any> {
+  return getJson(`https://api.duckduckgo.com/?q=${encodeURIComponent(q)}&format=json&no_html=1&skip_disambig=1&no_redirect=1&t=lainio`);
+}
+
+/** The best DuckDuckGo instant answer for a question or keywords. */
+export async function webSearch(raw: string): Promise<WebAnswer> {
+  const { words, field, subject } = searchWords(raw);
+  const query = words || raw.trim();
+  const tries = [query, ...(subject ? [subject] : [])];
+  for (const q of tries) {
+    const d = await instantAnswer(q);
+    if (!d) continue;
+    const facts = infoboxFacts(d.Infobox);
+    // "capital of australia": read the field off the subject's infobox.
+    if (field && q === subject) {
+      const hit = facts.find((f) => f.label.toLowerCase() === field || f.label.toLowerCase().startsWith(field));
+      if (hit) return { found: true, query, title: d.Heading || subject, answer: `${hit.label}: ${hit.value}`, source: 'DuckDuckGo (Wikidata)', url: d.AbstractURL || undefined };
+      if (!d.AbstractText) continue;
+    }
+    const text = String(d.AbstractText || d.Answer || d.Definition || '').replace(/\s+/g, ' ').trim();
+    if (text) {
+      return {
+        found: true, query, title: d.Heading || undefined,
+        ...(d.Answer ? { answer: String(d.Answer).slice(0, 300) } : {}),
+        summary: text.length > 600 ? `${text.slice(0, 600).replace(/\s+\S*$/, '')}…` : text,
+        ...(facts.length ? { facts: facts.slice(0, 6).map((f) => `${f.label}: ${f.value}`) } : {}),
+        source: d.AbstractSource || d.DefinitionSource || 'DuckDuckGo',
+        url: d.AbstractURL || d.DefinitionURL || undefined,
+      };
+    }
+    if (d.Type === 'D') {
+      const options = (d.RelatedTopics ?? []).filter((t: any) => typeof t?.Text === 'string').slice(0, 5).map((t: any) => String(t.Text).slice(0, 120));
+      if (options.length) return { found: false, query, options };
+    }
+  }
+  return { found: false, query };
+}

@@ -10,48 +10,14 @@
 // message for everyone.
 // State (keys, Signal sessions) persists in tools/.bot-state.json.
 
-import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { LainDb, type Post } from '../src/db';
-import type { LocalKV, Platform, SecureKV } from '../src/db/platform';
+import { type Post } from '../src/db';
+import { connect, log, revokeStaleDevices } from './bot-kit';
 
 const USERNAME = process.env.BOT_USERNAME ?? 'bob';
 const PASSWORD = process.env.BOT_PASSWORD ?? 'wired-bot-passphrase-01';
 const STATE = path.join(__dirname, '.bot-state.json');
-const log = (...args: unknown[]) => console.log(new Date().toISOString().slice(11, 19), ...args);
-
-function loadEnv(): Record<string, string> {
-  const file = path.join(__dirname, '..', '.env');
-  const out: Record<string, string> = {};
-  for (const line of fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n') : []) {
-    const m = /^([A-Z0-9_]+)=(.*)$/.exec(line.trim());
-    if (m) out[m[1]] = m[2];
-  }
-  return out;
-}
-
-function filePlatform(): Platform {
-  const state: { kv: Record<string, Record<string, string>>; secure: Record<string, string> } =
-    fs.existsSync(STATE) ? JSON.parse(fs.readFileSync(STATE, 'utf8')) : { kv: {}, secure: {} };
-  let timer: NodeJS.Timeout | null = null;
-  const save = () => { if (!timer) timer = setTimeout(() => { timer = null; fs.writeFileSync(STATE, JSON.stringify(state)); }, 200); };
-  const bucket = (ns: string) => (state.kv[ns] ??= {});
-  const kv: LocalKV = {
-    get: (ns, k) => bucket(ns)[k] ?? null,
-    set: (ns, k, v) => { bucket(ns)[k] = v; save(); },
-    del: (ns, k) => { delete bucket(ns)[k]; save(); },
-    list: (ns, prefix = '') => Object.keys(bucket(ns)).filter((k) => k.startsWith(prefix)).sort().map((key) => ({ key, value: bucket(ns)[key] })),
-    clear: (ns) => { delete state.kv[ns]; save(); },
-    clearPrefix: (p) => { for (const ns of Object.keys(state.kv)) if (ns.startsWith(p)) delete state.kv[ns]; save(); },
-  };
-  const secure: SecureKV = {
-    get: async (k) => state.secure[k] ?? null,
-    set: async (k, v) => { state.secure[k] = v; save(); },
-    del: async (k) => { delete state.secure[k]; save(); },
-  };
-  return { kv, secure, persistGun: false, fetch: globalThis.fetch.bind(globalThis) };
-}
 
 /** A 320×200 vaporwave gradient PNG, made without image libraries. */
 function gradientPng(seed: number): Uint8Array {
@@ -80,19 +46,7 @@ function gradientPng(seed: number): Uint8Array {
 }
 
 async function main() {
-  const env = loadEnv();
-  const peers = (env.EXPO_PUBLIC_GUN_PEERS ?? 'http://localhost:8765/gun').split(',').map((s) => s.trim()).filter(Boolean);
-  const db = await LainDb.create({
-    platform: filePlatform(),
-    config: {
-      peers,
-      serviceUrl: env.EXPO_PUBLIC_LAIN_SERVICE_URL ?? 'http://localhost:8765',
-      registrarPub: env.EXPO_PUBLIC_LAIN_REGISTRAR_PUB ?? '',
-      moderationPub: env.EXPO_PUBLIC_LAIN_MODERATION_PUB ?? '',
-      moderationEpub: env.EXPO_PUBLIC_LAIN_MODERATION_EPUB ?? '',
-      releasePub: env.EXPO_PUBLIC_LAIN_RELEASE_PUB ?? '',
-    },
-  });
+  const { db, peers } = await connect(STATE);
   log(`relay ${peers.join(', ')}`);
 
   if (!db.session) {
@@ -110,10 +64,7 @@ async function main() {
   const me = db.session!.pub;
   log(`pub ${me.slice(0, 16)}… device ${db.session!.deviceId}`);
 
-  // Old device records from earlier runs would make senders encrypt to dead devices.
-  for (const d of await db.messages.myDevices()) {
-    if (!d.current && !d.revoked) { await db.messages.revokeDevice(d.deviceId); log(`revoked stale device ${d.deviceId}`); }
-  }
+  await revokeStaleDevices(db);
 
   try {
     const picture = await db.media.upload(gradientPng(Date.now() % 32), { mime: 'image/png', width: 320, height: 200 });

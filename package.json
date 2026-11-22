@@ -12,6 +12,8 @@
     "test:assistant": "tsx tests/assistant.test.ts",
     "relay": "node relay/server.js",
     "bot": "tsx tools/wired-bot.ts",
+    "bot:breaking": "tsx tools/breaking-bot.ts",
+    "tools:spec": "tsx scripts/tools-spec.ts",
     "relay:docker": "cd relay && docker compose up --build -d"
   },
   "expo": {

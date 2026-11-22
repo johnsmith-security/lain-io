@@ -12,6 +12,8 @@ export const DEFAULT_SETTINGS: Settings = {
   lainVoice: 'wired',
   selectedModel: 'lain-000',
   testBuilds: false,
+  messageNotifications: true,
+  messagePreviews: false,
   privatePresence: true,
   quietMode: false,
   showActivity: true,

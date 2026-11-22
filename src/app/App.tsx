@@ -63,7 +63,8 @@ function SessionGate() {
   const session = useSession();
   const { go } = useNavigation();
   // Every sign-in starts on the feed with empty drafts.
-  useEffect(() => { go('home'); if (!session) clearDrafts(); }, [session?.pub]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Signed out: no more message checks for this phone (AppShell turns them on after sign-in).
+  useEffect(() => { go('home'); if (!session) { clearDrafts(); LainAi?.setMessageChecks?.(false); } }, [session?.pub]); // eslint-disable-line react-hooks/exhaustive-deps
   return session ? <AppShell /> : <AuthScreen />;
 }
 

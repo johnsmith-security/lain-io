@@ -35,6 +35,8 @@ export function AuthScreen() {
       const db = getDb();
       if (creating) {
         const result = await db.signUp({ username, password, email: email.trim() || undefined });
+        // New accounts get the intro (features/onboarding); existing ones never see it unasked.
+        db.settings.update({ onboarded: false }).catch(() => {});
         if (result.recoveryCode) {
           Alert.alert('Save your recovery code', `${result.recoveryCode}\n\n${result.emailSent ? 'We also emailed it to you.' : 'Email delivery isn’t available, so write it down now.'} You need it if you forget your password.`);
         }

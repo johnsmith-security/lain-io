@@ -88,6 +88,12 @@ export type Settings = {
   /** How Lain's voice sounds: through the Wired (filtered, a little static) or clean. */
   lainVoice: 'wired' | 'clean';
   selectedModel: string;
+  /** Notify about new direct messages while the app is closed (checked about every 15 minutes). */
+  messageNotifications?: boolean;
+  /** Show the message text in those notifications (off: "New message"). */
+  messagePreviews?: boolean;
+  /** Onboarding finished (or skipped) on this account. */
+  onboarded?: boolean;
   /** Developer option: list Lain models that are published for testing but not released yet. */
   testBuilds?: boolean;
   privatePresence: boolean;
@@ -103,6 +109,8 @@ export type Settings = {
   lainMemory?: boolean;
   /** Android: draw Lain with the native renderer (as outside the app) or Three.js. */
   lainRenderer?: 'native' | 'three';
+  /** Lain's news sources (ids from src/lib/news.ts NEWS_FEEDS); empty or missing: the defaults. */
+  newsFeeds?: string[];
   /** Daily morning brief notification at this local time ('07:30'), or '' for off. */
   morningBrief?: string;
   updatedAt: number;

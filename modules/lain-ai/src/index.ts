@@ -55,6 +55,13 @@ type LainAiNative = {
   // ---- Lain outside the app (docs/PLAN-3d-widget.md; native build from 2026-11-21) ----
   /** headless.ts is ready for requests from the assistant panel. */
   coreAttach?(): boolean;
+  /** Direct-message notifications (inbox/LainInbox.kt): a periodic check, about every 15 minutes. */
+  setMessageChecks?(enabled: boolean): boolean;
+  messageChecksScheduled?(): boolean;
+  showMessageNotice?(conversationId: string, title: string, body: string, count: number, atMs: number): boolean;
+  cancelMessageNotice?(conversationId: string): boolean;
+  /** The "LainInbox" headless task finished. */
+  inboxDone?(): boolean;
   /** The answer to an onCoreRequest. */
   coreReply?(id: string, answer: string, pending: string | null, ran: string[], spoken?: boolean): boolean;
   /** Like generate; with `speak`, a plain-talk reply is spoken sentence by sentence as it's written. */

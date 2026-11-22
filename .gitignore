@@ -18,6 +18,7 @@ relay/ipfs/
 relay/node_modules/
 relay/.env.relay
 tools/.bot-state.json
+tools/.breaking-state.json
 
 # Native build output inside local modules
 modules/*/android/build/

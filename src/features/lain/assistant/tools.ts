@@ -6,7 +6,8 @@ import { LainAi } from '../../../../modules/lain-ai/src';
 import { listName, type LainDb, type Settings } from '../../../db/native';
 import { catchUpSince, markCaughtUp, newSignals } from '../digest';
 import { calculate, convert, formatNumber } from './calc';
-import { define, forecast, geocode, sunTimes, timeIn, wikipedia, type Place } from './knowledge';
+import { define, forecast, geocode, sunTimes, timeIn, webSearch, wikipedia, type Place } from './knowledge';
+import { feedsById, headlines } from '../../../lib/news';
 import { reminderNext, scheduleReminder } from './notices';
 import { hhmm, nextOccurrence, nowText, parseClock, parseRepeat, parseWhen, repeatLabel, spokenWhen, startOfDay } from './when';
 
@@ -603,7 +604,12 @@ const MORE_PHONE_TOOLS: Tool[] = [
       if (name === 'good_morning' || name === 'morning') {
         const weather = await briefWeather();
         const day = env.locked ? null : await dayPlan(env, 0);
-        return { weather: weather ?? 'unknown (location is off)', ...(day ? { today: [...day.events, ...day.reminders].length ? [...day.events, ...day.reminders] : 'nothing planned' } : {}) };
+        const news = await headlines(feedsById(env.settings.newsFeeds), { limit: 3, now: env.now }).catch(() => null);
+        return {
+          weather: weather ?? 'unknown (location is off)',
+          ...(day ? { today: [...day.events, ...day.reminders].length ? [...day.events, ...day.reminders] : 'nothing planned' } : {}),
+          ...(news?.items.length ? { headlines: news.items.map((h) => `${h.title} (${h.source})`) } : {}),
+        };
       }
       if (name !== 'good_night' && name !== 'night' && name !== 'bedtime') throw new Error('The routines are good night and good morning.');
       const alarm = LainAi?.nextAlarm?.() ?? null;
@@ -674,6 +680,34 @@ const KNOWLEDGE_TOOLS: Tool[] = [
       const article = await wikipedia(topic);
       if (!article) return { found: false, topic };
       return { title: article.title, summary: article.summary };
+    },
+  },
+  {
+    name: 'web_search',
+    usage: '{"query": text}: search the web (DuckDuckGo) for a fact or a well-known thing, e.g. "capital of Australia"; it knows little that is recent or local',
+    async run(args) {
+      const query = text(args.query ?? args.q ?? args.topic ?? args.text, 160);
+      if (!query) throw new Error('Search for what?');
+      const hit = await webSearch(query);
+      if (hit.options) return { found: false, query: hit.query, could_mean: hit.options, note: 'ask which one they mean' };
+      if (!hit.found) return { found: false, query: hit.query, note: 'no instant answer: say you couldn\'t find it (for recent events, the news tool)' };
+      return { title: hit.title, answer: hit.answer, summary: hit.summary, facts: hit.facts, source: hit.source };
+    },
+  },
+  {
+    name: 'news',
+    usage: '{"topic"?: "world" | "tech" | "science" | "japan" | a subject}: the latest headlines from the user\'s news sources; say the two or three that matter, each with its source',
+    async run(args, env) {
+      const topic = text(args.topic ?? args.subject ?? args.query ?? args.about, 80);
+      const { items, failed } = await headlines(feedsById(env.settings.newsFeeds), { topic, limit: 6, now: env.now });
+      if (!items.length) {
+        if (failed.length && !topic) throw new Error('the news sources didn\'t answer; is the phone offline?');
+        return { found: false, ...(topic ? { topic } : {}), note: 'nothing in today\'s headlines from their sources' };
+      }
+      return {
+        ...(topic ? { topic } : {}),
+        headlines: items.map((h) => `${h.title} (${h.source}${h.at ? `, ${ago(h.at, env.now)}` : ''})${h.summary ? `: ${h.summary.slice(0, 160)}` : ''}`),
+      };
     },
   },
   {
@@ -753,4 +787,6 @@ export const TOOLS_PROMPT = [
   'User: torch on\nYou: CALL {"tool": "flashlight", "args": {"on": true}}',
   'User: play some jazz\nYou: CALL {"tool": "music", "args": {"action": "play", "search": "jazz"}}',
   'User: what\'s 15% of 80\nYou: CALL {"tool": "calculate", "args": {"expression": "15% * 80"}}',
+  'User: any tech news?\nYou: CALL {"tool": "news", "args": {"topic": "tech"}}',
+  'User: search the web for the capital of Australia\nYou: CALL {"tool": "web_search", "args": {"query": "capital of Australia"}}',
 ].join('\n');

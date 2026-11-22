@@ -12,6 +12,7 @@ import { ScreenScroll, isAtBottom, type ScrollHandle } from '../../ui/ScreenScro
 import { ChatComposer } from './ChatComposer';
 import { MessageBubble } from './MessageBubble';
 import { useChatActions } from './useChatActions';
+import { clearMessageNotice } from './inbox';
 
 export function ChatScreen() {
   const session = useSession();
@@ -30,7 +31,11 @@ export function ChatScreen() {
   const actions = useChatActions({ conversationId: activeChatId, peer: { pub: peerPub, name: profile?.name, username: profile?.username }, me: session?.pub ?? '', blocked, messages });
 
   // Reading the chat marks it read (and sends a read receipt if enabled).
-  useEffect(() => { if (activeChatId) getDb().messages.markRead(activeChatId); }, [activeChatId, messages.length]);
+  useEffect(() => {
+    if (!activeChatId) return;
+    getDb().messages.markRead(activeChatId);
+    if (conversation) clearMessageNotice(getDb(), conversation);
+  }, [activeChatId, messages.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!session || !activeChatId) return null;
   const name = profile?.name ?? profile?.username ?? 'Direct message';

@@ -84,6 +84,39 @@ check('adding to a list is never automatic', dc('add milk to my shopping list') 
 check('never an action', dc('set a timer for 10 minutes') === null && dc('call mum') === null && dc('post hello') === null);
 check('not about herself', dc('tell me about yourself') === null && dc('how are you') === null);
 
+// ---- Wikipedia: the ways people actually ask (from the phone, 2026-11-22) ----
+const wt = (said: string) => dc(said)?.tool === 'wikipedia' ? String(dc(said)!.args.topic) : null;
+check('addressed by name', wt('Lain tell me about John Von Neumann') === 'John Von Neumann', String(wt('Lain tell me about John Von Neumann')));
+check('misheard name + on Wikipedia', wt('Lane find John Von Neumann on Wikipedia') === 'John Von Neumann');
+check('look him up', wt('Lain tell me about John Von Neumann look him up on Wikipedia') === 'John Von Neumann');
+check('tell me who', wt('Lain can you tell me who Mario Draghi?') === 'Mario Draghi');
+check('what about a name', wt('What about Alan Turing?') === 'Alan Turing');
+check('what about a day is not a lookup', dc('what about tomorrow?') === null);
+check('search wikipedia for', wt('search wikipedia for the Eiffel Tower') === 'Eiffel Tower');
+check('vague topic asks instead', dc('Look up something on Wikipedia') === null);
+
+// ---- web search ----
+import { searchWords } from '../src/features/lain/assistant/knowledge';
+check('search words: fact of', JSON.stringify(searchWords("what's the capital of Australia?")) === JSON.stringify({ words: 'capital of Australia', field: 'capital', subject: 'Australia' }), JSON.stringify(searchWords("what's the capital of Australia?")));
+check('search words: asked of the web', searchWords('Lain search the web for Godzilla Minus One').words === 'Godzilla Minus One');
+check('direct web search', dc('google the Rust programming language')?.args.query === 'Rust programming language' && dc("what's the capital of Australia")?.tool === 'web_search');
+check('wikipedia asked by name wins', dc('search for Alan Kay on wikipedia')?.tool === 'wikipedia');
+check('a film title is not a sum', !pickTools('search the web for Godzilla Minus One').includes('calculate') && pickTools('7 minus 2').includes('calculate'));
+check('vague search asks instead', dc('search for something') === null);
+
+// ---- her reply, cleaned for the chat and the voice ----
+const cleanCases: Array<[string, string]> = [
+  ['**Alan Turing** was an English mathematician [1].', 'Alan Turing was an English mathematician.'],
+  ['RESULT wikipedia: {"title":"Alan Turing","summary":"x"} He was a mathematician.', 'He was a mathematician.'],
+  ['wikipedia(topic="Alan Turing") He formalised algorithms.', 'He formalised algorithms.'],
+  ['{"title": "Alan Turing", "summary": "..."}\nHe broke Enigma.<end_of_turn>', 'He broke Enigma.'],
+  ['* He was born in 1912.\n* He died in 1954.', 'He was born in 1912.\nHe died in 1954.'],
+  ['CALL {"tool": "wikipedia", "args": {"topic": "x"}}', ''],
+  ['Plain words stay, even 3 * 4 = 12.', 'Plain words stay, even 3 * 4 = 12.'],
+  ['[Answer the user from this now, in your own words.] It was built from 1887 to 1889.', 'It was built from 1887 to 1889.'],
+];
+for (const [raw, want] of cleanCases) check(`clean ${JSON.stringify(raw).slice(0, 40)}`, stripToolSyntax(raw) === want, JSON.stringify(stripToolSyntax(raw)));
+
 // ---- repeating reminders ----
 import { nextOccurrence, parseRepeat } from '../src/features/lain/assistant/when';
 const mon8 = new Date(2026, 10, 23, 8, 0).getTime(); // Monday
@@ -92,10 +125,66 @@ check('weekdays skip the weekend', [1, 2, 3, 4, 5].includes(new Date(nextOccurre
 check('daily keeps the clock time', new Date(nextOccurrence(mon8, 'daily', mon8 + 5 * 86_400_000)).getHours() === 8);
 check('parse repeat', parseRepeat('every Monday') === 'weekly' && parseRepeat('every day') === 'daily' && parseRepeat('weekdays') === 'weekdays' && parseRepeat('once') === null);
 
+// ---- news (RSS 2.0, Atom, RDF; no network) ----
+import { decodeEntities, headlines, parseFeed, plainText, topicOf, type NewsFeed } from '../src/lib/news';
+const rss = `<rss><channel><title>X</title><item>
+  <title><![CDATA[Minister resigns over exam scandal]]></title>
+  <description><![CDATA[<p>Measures caused chaos &amp; anger.</p>]]></description>
+  <link>https://www.bbc.co.uk/news/a1?at_medium=RSS&amp;at_campaign=rss</link>
+  <guid isPermaLink="false">a1#0</guid><pubDate>Sun, 22 Nov 2026 09:20:45 GMT</pubDate>
+  <media:thumbnail width="240" height="135" url="https://ichef.example/1.jpg"/></item>
+  <item><title>Older story</title><link>https://www.bbc.co.uk/news/a0</link><pubDate>Sat, 21 Nov 2026 09:00:00 GMT</pubDate>
+  <description>&lt;p&gt;Escaped &lt;b&gt;HTML&lt;/b&gt; body&lt;/p&gt;</description></item></channel></rss>`;
+const atom = `<feed><entry><author><name>T</name></author><title type="html"><![CDATA[Amazon vs NYC Council]]></title>
+  <link rel="alternate" type="text/html" href="https://www.theverge.com/tech/1"/><id>https://www.theverge.com/?p=1</id>
+  <published>2026-11-21T16:59:31-05:00</published><summary type="html"><![CDATA[<img src="https://cdn.example/p.png"> Amazon is fighting.]]></summary></entry></feed>`;
+const rdf = `<rdf:RDF><item rdf:about="https://www.dw.com/en/x/a-1"><title>South China Sea talks stall</title>
+  <link>https://www.dw.com/en/x/a-1</link><description>Disagreements slow a deal.</description><dc:date>2026-11-22T08:45:00Z</dc:date></item></rdf:RDF>`;
+const hn = `<rss><item><title>Show HN: a thing</title><link>https://example.org/t</link><description><![CDATA[<p>Article URL: <a href="https://example.org/t">x</a></p>]]></description><pubDate>Sun, 22 Nov 2026 08:57:00 +0000</pubDate></item></rss>`;
+const bbcFeed = { id: 'bbc-world', name: 'BBC News', topic: 'world' } as const;
+const r1 = parseFeed(rss, bbcFeed);
+check('rss: two items, newest first', r1.length === 2 && r1[0].title === 'Minister resigns over exam scandal', JSON.stringify(r1.map((h) => h.title)));
+check('rss: link entities decoded', r1[0].url === 'https://www.bbc.co.uk/news/a1?at_medium=RSS&at_campaign=rss', r1[0].url);
+check('rss: summary is plain text', r1[0].summary === 'Measures caused chaos & anger.', r1[0].summary);
+check('rss: escaped html stripped', r1[1].summary === 'Escaped HTML body', r1[1].summary);
+check('rss: thumbnail and date', r1[0].image === 'https://ichef.example/1.jpg' && r1[0].at === Date.UTC(2026, 10, 22, 9, 20, 45));
+check('rss: guid is the id', r1[0].id === 'a1#0');
+const a1 = parseFeed(atom, { id: 'verge', name: 'The Verge', topic: 'tech' })[0];
+check('atom: link href, date, image from summary', a1?.url === 'https://www.theverge.com/tech/1' && a1.at === Date.parse('2026-11-21T16:59:31-05:00') && a1.image === 'https://cdn.example/p.png' && a1.summary === 'Amazon is fighting.', JSON.stringify(a1));
+const d1 = parseFeed(rdf, { id: 'dw', name: 'DW', topic: 'world' })[0];
+check('rdf: dc:date and link', d1?.url === 'https://www.dw.com/en/x/a-1' && d1.at === Date.UTC(2026, 10, 22, 8, 45));
+check('hn: link-only summary dropped', parseFeed(hn, { id: 'hn', name: 'Hacker News', topic: 'tech' })[0]?.summary === '');
+check('entities', decodeEntities('&#8217;&#x2014;&hellip;&bogus;') === '’—…&bogus;' && plainText('<![CDATA[a <b>b</b>]]>') === 'a b');
+check('topics', topicOf('any tech news') === 'tech' && topicOf('space') === 'science' && topicOf('the election') === null);
+const newsChecks = (async () => {
+  const feeds: NewsFeed[] = [
+    { id: 'bbc-world', name: 'BBC News', url: 'https://f/bbc', topic: 'world' },
+    { id: 'verge', name: 'The Verge', url: 'https://f/verge', topic: 'tech' },
+    { id: 'down', name: 'Down', url: 'https://f/down', topic: 'world' },
+  ];
+  const body: Record<string, string> = { 'https://f/bbc': rss, 'https://f/verge': atom };
+  const fake = async (url: string) => (body[url] ? { ok: true, status: 200, text: async () => body[url] } : { ok: false, status: 503, text: async () => '' });
+  const now = Date.UTC(2026, 10, 22, 12);
+  const all = await headlines(feeds, { fetch: fake, now });
+  check('headlines: round-robin across feeds', all.items.map((h) => h.source).join(',') === 'BBC News,The Verge,BBC News', all.items.map((h) => h.source).join(','));
+  check('headlines: failed feed named', all.failed.join() === 'Down');
+  const tech = await headlines(feeds, { topic: 'tech', fetch: fake, now });
+  check('headlines: topic narrows to its feeds', tech.items.length === 1 && tech.items[0].source === 'The Verge');
+  const word = await headlines(feeds, { topic: 'exam', fetch: fake, now });
+  check('headlines: a word filters', word.items.length === 1 && word.items[0].title.includes('exam'));
+  const late = await headlines(feeds, { fetch: fake, now: now + 5 * 86_400_000 });
+  check('headlines: old news dropped', late.items.length === 0);
+})();
+check('direct news', dc("what's the news")?.tool === 'news' && dc('any tech news today?')?.args.topic === 'tech' && dc('news about the climate summit')?.args.topic === 'climate summit');
+check('direct news: no topic from filler', Object.keys(dc('read me the headlines')?.args ?? { x: 1 }).length === 0);
+check('posting news is never automatic', dc('post the news that I got a job') === null);
+
 // ---- times ----
 const now = new Date(2026, 10, 21, 9, 30).getTime();
 check('in 20 minutes', parseWhen({ in_minutes: 20 }, now) === now + 20 * 60_000);
 check('7pm today', new Date(parseWhen({ time: '19:00' }, now)!).getHours() === 19);
 
-console.log(`\n${passed} passed, ${failed} failed`);
-process.exit(failed ? 1 : 0);
+void newsChecks.catch((e) => check('news checks ran', false, String(e))).then(() => {
+  console.log(`\n${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+});

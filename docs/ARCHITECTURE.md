@@ -17,6 +17,9 @@ relay/                           Gun relay + registrar + moderation + media serv
 tests/db.e2e.ts                  end-to-end test of src/db against a real relay (npm run test:db)
 tests/avatar-golden.ts           writes the avatar motion golden the native parity test checks
 tools/wired-bot.ts               "bob", a bot account to talk to (npm run bot)
+tools/breaking-bot.ts            "Breaking", relays news headlines (RSS) into the Feed (npm run bot:breaking)
+tools/bot-kit.ts                 what the bots share: .env, file-backed keys, relay connection
+src/lib/news.ts                  RSS/Atom/RDF feeds: catalog, parser, headlines (Lain's news tool + Breaking)
 docs/                            DB-LAYER.md (API guide), PLAN-gundb-and-lain-000.md, this file
 
 src/

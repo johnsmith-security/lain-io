@@ -18,6 +18,7 @@ import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.SamplerConfig
 import expo.modules.lainai.LainVoice
 import expo.modules.lainai.VOICE_ARCHIVE_ROOT
@@ -30,11 +31,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.Locale
 import java.util.UUID
@@ -42,6 +45,24 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
 
 private const val TAG = "LainCore"
+/**
+ * Limits on one reply. A model that never emits its end-of-turn token (seen with a fine-tune test
+ * build) otherwise writes until the context is full, holding the model lock the whole time, so
+ * every later request, from the app or the assistant panel, waits forever.
+ */
+private const val MAX_OUTPUT_TOKENS = 512
+private const val MAX_REPLY_CHARS = 2_400
+private const val GENERATION_TIMEOUT_MS = 75_000L
+/**
+ * The context window: the system prompt plus everything said in the conversation, in tokens.
+ * Lain's exports are built for 4096 (LiteRT logs "target_number=4096" at load); the engine fails
+ * with "Input token ids are too long" / "Max number of tokens reached" past it.
+ */
+private const val MAX_CONTEXT_TOKENS = 4096
+/** When the context would overflow, a fresh conversation starts with the last turns up to this many characters (~1k tokens). */
+private const val CARRY_CHARS = 3_000
+/** Turns remembered for that hand-over. */
+private const val MAX_TURNS_KEPT = 12
 internal const val CORE_PREFS = "lain_ai"
 internal const val PREF_AUTO_LOAD = "autoLoad"
 internal const val PREF_VOICE_EFFECT = "voiceEffect"
@@ -175,9 +196,15 @@ object LainCore {
 
   fun prefs() = app.getSharedPreferences(CORE_PREFS, Context.MODE_PRIVATE)
 
-  private fun conversationConfig(systemPrompt: String?) = ConversationConfig(
+  /** The system prompt of the current conversation, and what was said in it (sent, answered), oldest first. */
+  private var systemPromptInUse: String? = null
+  private val turns = ArrayDeque<Pair<String, String>>()
+
+  private fun conversationConfig(systemPrompt: String?, history: List<Message> = emptyList()) = ConversationConfig(
     systemInstruction = Contents.of(systemPrompt?.takeIf { it.isNotBlank() } ?: DEFAULT_SYSTEM_PROMPT),
+    initialMessages = history,
     samplerConfig = SamplerConfig(topK = 40, topP = 0.9, temperature = 0.8),
+    maxOutputToken = MAX_OUTPUT_TOKENS,
   )
 
   suspend fun load(modelPath: String, systemPrompt: String?): String = model.withLock { loadLocked(modelPath, systemPrompt) }
@@ -197,7 +224,7 @@ object LainCore {
     // A backend only counts once a conversation exists: an engine can "initialize" on the GPU
     // and still be unusable (e.g. ops the GPU delegate doesn't support), so that falls back too.
     fun start(backend: Backend): Pair<Engine, Conversation> {
-      val candidate = Engine(EngineConfig(modelPath = file.absolutePath, backend = backend, cacheDir = cache))
+      val candidate = Engine(EngineConfig(modelPath = file.absolutePath, backend = backend, maxNumTokens = MAX_CONTEXT_TOKENS, cacheDir = cache))
       try {
         candidate.initialize()
         return candidate to candidate.createConversation(config)
@@ -221,6 +248,8 @@ object LainCore {
     }
     engine = started.first
     conversation = started.second
+    systemPromptInUse = systemPrompt
+    turns.clear()
     loadedBackend = if (gpuError == null) "GPU" else "CPU"
     loadedPath = file.absolutePath
     prefs().edit().putBoolean(PREF_AUTO_LOAD, true).putString(PREF_LAST_PATH, file.absolutePath).putString(PREF_LAST_PROMPT, systemPrompt ?: "").apply()
@@ -258,10 +287,100 @@ object LainCore {
       withContext(Dispatchers.IO) {
         val active = conversation ?: throw IllegalStateException("Load the Lain model before sending a message.")
         val answer = StringBuilder()
-        active.sendMessageAsync(prompt).collect { message -> answer.append(message.toString()) }
+        send(active, prompt, answer) { answer.append(it) }
         answer.toString().trim()
       }
     }.also { scheduleUnload() }
+  }
+
+  /**
+   * One message in the current conversation, kept inside the context window: when the message and
+   * its reply wouldn't fit, the conversation starts over with the same system prompt and the last
+   * few turns (the tool call in progress included), instead of failing. If the engine still says the
+   * context is full, it starts over with less and tries once more.
+   */
+  private suspend fun send(start: Conversation, prompt: String, out: StringBuilder, onChunk: (String) -> Unit) {
+    var active = start
+    val used = tokensIn(active)
+    if (!fits(used, prompt)) active = startOver(CARRY_CHARS, "context at ${used ?: "~${estimatedTokens()}"} of $MAX_CONTEXT_TOKENS tokens")
+    try {
+      bounded(active, prompt, out, onChunk)
+    } catch (error: Throwable) {
+      if (out.isNotEmpty() || !contextFull(error)) throw error
+      Log.w(TAG, "context full: ${error.message}")
+      active = startOver(CARRY_CHARS / 4, "the engine said the context is full")
+      bounded(active, prompt, out, onChunk)
+    }
+    turns.addLast(prompt to out.toString())
+    while (turns.size > MAX_TURNS_KEPT) turns.removeFirst()
+    Log.i(TAG, "context: ${conversation?.let { tokensIn(it) } ?: "~${estimatedTokens()}"} of $MAX_CONTEXT_TOKENS tokens")
+  }
+
+  /** Tokens in the conversation so far. LiteRT-LM 0.19 keeps this library-internal, so by reflection; null when unavailable. */
+  private val tokenCountMethod by lazy { runCatching { Conversation::class.java.getMethod("getTokenCount") }.getOrNull() }
+  private fun tokensIn(active: Conversation): Int? = runCatching { tokenCountMethod?.invoke(active) as? Int }.getOrNull()?.takeIf { it > 0 }
+
+  private fun contextFull(error: Throwable): Boolean {
+    val text = generateSequence(error) { it.cause }.mapNotNull { it.message }.joinToString(" ").lowercase(Locale.ROOT)
+    return "number of tokens" in text || "context window" in text || "too long" in text
+  }
+
+  /** Room for the message (about 3 characters a token, rounded up) and a full reply. */
+  private fun fits(used: Int?, prompt: String): Boolean =
+    (used ?: estimatedTokens()) + prompt.length / 3 + 32 + MAX_OUTPUT_TOKENS < MAX_CONTEXT_TOKENS - 64
+
+  private fun estimatedTokens(): Int = ((systemPromptInUse?.length ?: 0) + turns.sumOf { it.first.length + it.second.length }) / 3
+
+  /** The newest turns that fit in `budget` characters, with the old "[Context …]" tool lists dropped. */
+  private fun carriedTurns(budget: Int): List<Message> {
+    val picked = ArrayList<Pair<String, String>>()
+    var used = 0
+    for ((sent, answered) in turns.reversed()) {
+      val user = compactTurn(sent)
+      val model = answered.take(600)
+      if (user.isBlank() || model.isBlank()) continue
+      if (used + user.length + model.length > budget) break
+      picked.add(0, user to model)
+      used += user.length + model.length
+    }
+    return picked.flatMap { (user, model) -> listOf(Message.user(user), Message.model(model)) }
+  }
+
+  /** A sent message without its "[Context …]" block (the time and tool list for that message). */
+  private fun compactTurn(sent: String): String {
+    var text = sent.trim()
+    if (text.startsWith("[Context")) {
+      val end = text.indexOf("]\n")
+      text = if (end >= 0) text.substring(end + 2) else ""
+    }
+    return text.trim().take(700)
+  }
+
+  private fun startOver(carryChars: Int, why: String): Conversation {
+    val active = engine ?: throw IllegalStateException("Load the Lain model first.")
+    val history = carriedTurns(carryChars)
+    conversation?.close()
+    conversation = null
+    val fresh = active.createConversation(conversationConfig(systemPromptInUse, history))
+    conversation = fresh
+    Log.i(TAG, "new conversation ($why), carrying ${history.size / 2} turns")
+    return fresh
+  }
+
+  /**
+   * Runs one reply with the limits above: stops it (cancelProcess, so the engine is free again)
+   * when it runs past [MAX_REPLY_CHARS] or [GENERATION_TIMEOUT_MS]. What was written so far is kept.
+   */
+  private suspend fun bounded(active: Conversation, prompt: String, out: StringBuilder, onChunk: (String) -> Unit) {
+    val startedAt = System.currentTimeMillis()
+    val finished = withTimeoutOrNull(GENERATION_TIMEOUT_MS) {
+      active.sendMessageAsync(prompt).takeWhile { out.length < MAX_REPLY_CHARS }.collect { onChunk(it.toString()) }
+      out.length < MAX_REPLY_CHARS
+    }
+    if (finished != true) {
+      runCatching { active.cancelProcess() }.onFailure { Log.w(TAG, "cancelProcess failed", it) }
+      Log.w(TAG, "reply stopped after ${System.currentTimeMillis() - startedAt} ms and ${out.length} chars (${if (finished == null) "time limit" else "length limit"})")
+    }
   }
 
   /** A reply, and whether it was already spoken while it was being written. */
@@ -314,7 +433,7 @@ object LainCore {
       model.withLock {
         withContext(Dispatchers.IO) {
           val active = conversation ?: throw IllegalStateException("Load the Lain model before sending a message.")
-          active.sendMessageAsync(prompt).collect { message -> full.append(message.toString()); feed(false) }
+          send(active, prompt, full) { full.append(it); feed(false) }
           feed(true)
           Log.i(TAG, "reply complete after ${System.currentTimeMillis() - startedAt} ms (${full.length} chars, spoken=${sink != null})")
           full.toString().trim()
@@ -360,6 +479,8 @@ object LainCore {
       conversation?.close()
       conversation = null
       conversation = active.createConversation(conversationConfig(systemPrompt))
+      systemPromptInUse = systemPrompt
+      turns.clear()
       prefs().edit().putString(PREF_LAST_PROMPT, systemPrompt).apply()
     }
   }
@@ -601,6 +722,25 @@ object LainCore {
     Log.i(TAG, "eval: loading ${File(restore).name} back")
     load(restore, prefs().getString(PREF_LAST_PROMPT, null))
   }
+
+  @Volatile private var inboxDone: CompletableDeferred<Unit>? = null
+
+  /**
+   * The periodic message check (inbox/LainInbox.kt): runs the "LainInbox" headless task, which
+   * syncs the mailboxes and posts notifications, and waits until JS says it is done (at most 75 s).
+   */
+  suspend fun checkInbox() {
+    wakeBrain()
+    withTimeout(30_000) { while (!brainReady) delay(100) }
+    val done = CompletableDeferred<Unit>()
+    inboxDone = done
+    startTask("LainInbox", emptyMap(), 75_000)
+    withTimeoutOrNull(75_000) { done.await() }
+    if (inboxDone === done) inboxDone = null
+  }
+
+  /** From JS: the message check finished. */
+  fun finishInbox() { inboxDone?.complete(Unit) }
 
   /** Starts React Native without an activity, so its JS (and the brain) runs. */
   private suspend fun wakeBrain() {

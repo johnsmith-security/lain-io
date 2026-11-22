@@ -109,6 +109,11 @@
       <meta-data android:name="android.appwidget.provider" android:resource="@xml/lain_widget" />
     </receiver>
 
+    <!-- Checks for new direct messages about every 15 minutes (inbox/LainInbox.kt). -->
+    <service
+      android:name="expo.modules.lainai.inbox.LainInboxJob"
+      android:exported="false"
+      android:permission="android.permission.BIND_JOB_SERVICE" />
     <receiver android:name="expo.modules.lainai.LainNoticeReceiver" android:exported="false" />
     <receiver android:name="expo.modules.lainai.LainBootReceiver" android:exported="true">
       <intent-filter>

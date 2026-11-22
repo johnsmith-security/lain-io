@@ -96,6 +96,14 @@ export class LainDb {
    */
   wake() { this.keepAlive.wake(); this.ctx.emit('wake'); if (this.ctx.session) void this.presence.beat().catch(() => {}); }
 
+  /** Every relay this device talks to, and whether its socket is open right now (Settings › Sync). */
+  peerStatus(): Array<{ url: string; connected: boolean; builtIn: boolean }> {
+    const peers = (this.ctx.gun as any)?._?.opt?.peers ?? {};
+    const open = (url: string) => { try { return peers[url]?.wire?.readyState === 1; } catch { return false; } };
+    const builtIn = new Set(this.ctx.config.peers);
+    return [...new Set([...this.ctx.config.peers, ...this.extraPeers])].map((url) => ({ url, connected: open(url), builtIn: builtIn.has(url) }));
+  }
+
   /** Stop background timers (tests, tools). */
   close() {
     this.keepAlive.stop();

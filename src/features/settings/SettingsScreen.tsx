@@ -15,7 +15,9 @@ import { Eyebrow } from '../../ui/Eyebrow';
 import { ScreenScroll } from '../../ui/ScreenScroll';
 import { ScreenTitle } from '../../ui/ScreenTitle';
 import { ThemeChoice } from './ThemePreferences';
-import { LookChoice, ModelChoice, VoiceChoice, type ModelId } from './LainPreferences';
+import { LookChoice, ModelChoice, NewsChoice, VoiceChoice, type ModelId } from './LainPreferences';
+import { allowNotifications } from '../lain/assistant/tools';
+import { AccountSheets, type AccountSheet } from './AccountSheets';
 import { SettingGroup, SettingLink, SettingRow, rows } from './SettingRows';
 import { AssistantChoice } from './AssistantPreferences';
 
@@ -30,6 +32,7 @@ export function SettingsScreen() {
   const [deletePassword, setDeletePassword] = useState('');
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [aboutTaps, setAboutTaps] = useState(0);
+  const [sheet, setSheet] = useState<AccountSheet>(null);
   if (!session) return null;
 
   // In-app account deletion (App Store 5.1.1(v), Google Play account deletion policy).
@@ -64,6 +67,13 @@ export function SettingsScreen() {
       ? 'Unreleased Lain models are now listed under Lain’s mind. They have not passed every safety check yet, so use them for testing only.'
       : 'Only released models are listed.');
   };
+  const setMessageNotifications = async (on: boolean) => {
+    if (on && !(await allowNotifications())) {
+      Alert.alert('Notifications are off', 'Allow notifications for Lain IO in Android settings to hear about new messages.');
+      return;
+    }
+    save({ messageNotifications: on });
+  };
   const choosePhoto = () => { pickAvatar(getDb()).catch(showError('Profile picture not updated', 'Please try another photo.')); };
   const signOut = () => Alert.alert('Sign out', 'You can sign back in with your username and password on any device.', [
     { text: 'Cancel', style: 'cancel' },
@@ -94,10 +104,13 @@ export function SettingsScreen() {
       <LookChoice value={settings?.lainStyle ?? 'vaporwave'} onChange={(lainStyle) => save({ lainStyle })} />
       <VoiceChoice value={settings?.lainVoice ?? 'wired'} onChange={(lainVoice) => save({ lainVoice })} />
       <AssistantChoice settings={settings ?? null} save={save} />
+      <NewsChoice value={settings?.newsFeeds} onChange={(newsFeeds) => save({ newsFeeds })} />
 
       <Eyebrow>PRIVACY & PRESENCE</Eyebrow>
       <SettingGroup>
         <SettingRow label="Private presence" detail="Only people you follow can see when you’re online (encrypted)" value={settings?.privatePresence ?? true} onChange={(privatePresence) => save({ privatePresence })} />
+        <SettingRow label="Message notifications" detail="Hear about new messages while Lain IO is closed. Your phone checks your encrypted inbox about every 15 minutes; no push service sees anything" value={settings?.messageNotifications ?? true} onChange={(on) => { void setMessageNotifications(on); }} />
+        <SettingRow label="Show message text" detail="Include what they wrote in the notification. Off: just who it’s from" value={settings?.messagePreviews ?? false} onChange={(messagePreviews) => save({ messagePreviews })} />
         <SettingRow label="Quiet mode" detail="Pause notifications and mentions" value={settings?.quietMode ?? false} onChange={(quietMode) => save({ quietMode })} />
         <SettingRow label="Show activity status" detail="Show a green light when you’re in the Wired. Off: nobody sees when you’re online" value={settings?.showActivity ?? true} onChange={(showActivity) => save({ showActivity })} />
         <SettingRow label="Read receipts" detail="Let people you message see when you’ve read their messages. Delivery ticks are always on" value={settings?.readReceipts ?? false} onChange={(readReceipts) => save({ readReceipts })} />
@@ -106,9 +119,10 @@ export function SettingsScreen() {
 
       <Eyebrow>ACCOUNT</Eyebrow>
       <SettingGroup>
-        <SettingLink label="Username" value={`@${session.username}`} />
-        <SettingLink label="Sync & storage" value={`GunDB · ${relay}`} />
-        <SettingLink label="Blocked connections" value={String(Object.keys(safety?.blocked ?? {}).length)} />
+        <SettingLink label="Username" value={`@${session.username}`} onPress={() => setSheet('username')} />
+        <SettingLink label="Sync & storage" value={`GunDB · ${relay}`} onPress={() => setSheet('sync')} />
+        <SettingLink label="Blocked connections" value={String(Object.keys(safety?.blocked ?? {}).length)} onPress={() => setSheet('blocked')} />
+        <SettingLink label="Getting started" value="Replay the intro" onPress={() => save({ onboarded: false })} />
         <SettingLink label="About Lain IO" value={settings?.testBuilds ? 'Version 1.0.0 · test builds' : 'Version 1.0.0'} onPress={tapAbout} />
       </SettingGroup>
 
@@ -136,6 +150,7 @@ export function SettingsScreen() {
       ) : (
         <Pressable style={styles.delete} onPress={startDelete} accessibilityRole="button"><Text style={styles.deleteText}>Delete account</Text></Pressable>
       )}
+      <AccountSheets open={sheet} onClose={() => setSheet(null)} />
       <Text style={styles.foot}>LAIN INPUT / OUTPUT  ·  {openedAt}</Text>
     </ScreenScroll>
   );

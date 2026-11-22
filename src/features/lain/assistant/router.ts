@@ -30,7 +30,7 @@ export const TRIGGERS: Record<string, RegExp> = {
   music: /\bplay\b|\bpause\b|\bresume\b|\bskip\b|\b(next|previous|last) (song|track)\b|\bmusic\b|\bsong\b|\bspotify\b/,
   clock: /\b(cancel|stop|dismiss|delete|turn off) (the |my |that )?(timer|alarm)s?\b|\bsnooze\b|\b(show|list|what are|see) (me )?(my )?(alarms|timers)\b/,
   weather: /\bweather\b|\bforecast\b|\brain(s|ing|y)?\b|\bumbrella\b|\bsnow(s|ing)?\b|\bsunny\b|\bwindy\b|\btemperature (outside|today|tomorrow)\b|\bhow (hot|cold|warm) is it\b|\bwhat should i wear\b/,
-  wikipedia: /\bwho (is|was|were)\b|\bwhat (is|was|were|are) (a |an |the )?(?!\d|on\b|my\b|the time\b|your\b|it\b|that\b|this\b|\d)\w|\btell me about (?!(you|yourself|the wired|me)\b)|\bwikipedia\b|\bwhen (was|did)\b|\bwhere is\b|\bhistory of\b|\bmeaning of\b|\blook up\b|\bexplain\b/,
+  wikipedia: /\bwho (is|was|were)\b|\bwhat (is|was|were|are) (a |an |the )?(?!\d|on\b|my\b|the time\b|your\b|it\b|that\b|this\b|\d)\w|\btell me about (?!(you|yourself|the wired|me)\b)|\bwikipedia\b|\bwhen (was|did)\b|\bwhere is\b|\bhistory of\b|\bmeaning of\b|\blook up\b|\bexplain\b|\btell me (who|what) \w|\blook (him|her|it|them) up\b|\bsearch (for )?\w.{0,40}\bon wikipedia\b/,
   notifications: /\bnotifications?\b|\bany (new )?messages\b|\bwho (texted|messaged|wrote|called)\b|\bread (me )?my messages\b|\bunread\b|\bwhat did i get\b/,
   reply: /\breply\b|\brespond\b|\bwrite back\b|\banswer (him|her|them|sam|\w+'s)\b/,
   list_add: /\badd .{1,60}\bto (my |the )?[\w-]+ list\b|\bput .{1,60}\bon (my |the )?[\w-]+ list\b|\b(need|out of) (some )?.{1,30}\b(from the shop|from the store)\b/,
@@ -42,10 +42,12 @@ export const TRIGGERS: Record<string, RegExp> = {
   send_via: /\b(on|via|with|through|in|using) (whatsapp|signal|telegram|messenger|instagram|discord|element)\b|\bwhatsapp\b/,
   settings_panel: /\bwi-?fi\b|\bbluetooth\b|\b(airplane|flight) mode\b|\bhotspot\b|\bmobile data\b|\bnfc\b|\blocation (settings|services|on|off)\b|\bgps\b|\bbattery saver\b|\bbrightness\b|\bdark mode\b/,
   routine: /\bgood ?night\b|\bgoing to (bed|sleep)\b|\bbed ?time\b|\btime for bed\b|\bgood morning\b|\bi'?m (up|awake)\b/,
+  web_search: /\bsearch (the web|online|the internet|duck ?duck ?go|google)\b|\bsearch for\b|\bgoogle\b|\bweb search\b|\b(on|from) the (web|internet)\b|\bduck ?duck ?go\b|\b(find|look .{0,20}up) .{1,40} online\b|\bonline\b.{0,12}\b(find|search)\b|\b(what|which)('?s| is| are) the (capital|currency|population|official languages?|languages?|president|prime minister|area|height|founder|ceo|anthem|leader|motto) of\b/,
+  news: /\bnews\b|\bheadlines?\b|\bcurrent events\b|\bbreaking\b|\bwhat'?s (happening|going on) (in|around) the world\b|\bwhat'?s happening (today|now)\b/,
   world_time: /\btime (is it )?in [a-z]|\bwhat time is it (in|at) [a-z]|\btime zone\b|\btime difference\b|\bwhat time is it there\b/,
   sun: /\bsun ?(rise|set)\b|\bwhen does the sun\b|\bdawn\b|\bdusk\b|\bgolden hour\b|\bwhen does it get (dark|light)\b/,
   define: /\bdefine\b|\bdefinition\b|\bwhat does [\w'-]+ mean\b|\bmeaning of the word\b|\bsynonyms? (for|of)\b|\bwhat'?s the word for\b/,
-  calculate: /\d\s*[-+*/x×÷^%]\s*\d|\b(plus|minus|times|divided by|multiplied|percent|squared|cubed|square root|calculate|compute)\b|\bhow much is \d|\bwhat'?s \d|\bwhat is \d/,
+  calculate: /\d\s*[-+*/x×÷^%]\s*\d|^(?=.*\d).*\b(plus|minus|times|divided by|multiplied|percent|squared|cubed)\b|\b(square root|calculate|compute)\b|\bhow much is \d|\bwhat'?s \d|\bwhat is \d/,
   convert: /\bconvert\b|\bhow many \w+ (are )?in\b|\b(in|to|into) (km|kilometers?|kilometres?|miles?|kg|kilos?|pounds?|lbs?|celsius|fahrenheit|kelvin|feet|foot|meters?|metres?|cm|inches|liters?|litres?|gallons?|cups?|ounces?|oz|grams?|mph|km\/h|minutes|hours|seconds|gb|mb)\b/,
 };
 
@@ -53,8 +55,10 @@ export const TRIGGERS: Record<string, RegExp> = {
 export function pickTools(message: string, max = MAX_TOOLS): string[] {
   const text = message.toLowerCase();
   const picked: string[] = [];
+  // "what about Alan Turing?": a follow-up naming someone (capitalized) is a lookup.
+  const followUp = /\b[Ww]hat about [A-Z][\w'.-]+/.test(message);
   for (const [tool, trigger] of Object.entries(TRIGGERS)) {
-    if (trigger.test(text)) picked.push(tool);
+    if (trigger.test(text) || (tool === 'wikipedia' && followUp)) picked.push(tool);
     if (picked.length >= max) break;
   }
   return picked;

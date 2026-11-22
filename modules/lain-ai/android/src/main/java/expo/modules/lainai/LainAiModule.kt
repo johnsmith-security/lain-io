@@ -240,6 +240,15 @@ class LainAiModule : Module() {
     /** headless.ts registered its handler: requests from the overlay can be answered. */
     Function("coreAttach") { LainCore.brainReady = true; true }
 
+    // ---- Direct-message notifications (inbox/LainInbox.kt) ----
+    Function("setMessageChecks") { enabled: Boolean -> expo.modules.lainai.inbox.LainInbox.schedule(context(), enabled); true }
+    Function("messageChecksScheduled") { expo.modules.lainai.inbox.LainInbox.scheduled(context()) }
+    Function("showMessageNotice") { conversationId: String, title: String, body: String, count: Int, atMs: Double ->
+      expo.modules.lainai.inbox.LainInbox.show(context(), conversationId, title, body, count, atMs); true
+    }
+    Function("cancelMessageNotice") { conversationId: String -> expo.modules.lainai.inbox.LainInbox.cancel(context(), conversationId); true }
+    Function("inboxDone") { LainCore.finishInbox(); true }
+
     Function("coreReply") { id: String, answer: String, pending: String?, ran: List<String>?, spoken: Boolean? ->
       LainCore.reply(id, answer, pending, ran ?: emptyList(), spoken == true); true
     }

@@ -109,11 +109,30 @@ export function parseToolCall(reply: string, known: Set<string>): ToolCall | nul
 /** Removes any tool syntax left in a reply before it is shown and spoken. */
 export function stripToolSyntax(reply: string): string {
   return reply
+    // Chat-template tokens a fine-tune sometimes writes out.
+    .replace(/<\/?(?:start_of_turn|end_of_turn|eos|bos)>|<\|[^|>]{1,30}\|>/g, '')
     // A repeated [Context …] block (the time and tools she was given) is never shown or spoken.
     .replace(/^\s*\[\s*context\b[^\]]*\]?\s*/i, '')
     .replace(/```[\s\S]*?```/g, '')
+    // The instruction that follows a RESULT (agent.ts), if she repeats it.
+    .replace(/\[\s*Answer the user from this[^\]]*\]?/gi, '')
     .replace(/\bCALL\b\s*:?\s*\{[\s\S]*\}/gi, '')
+    // A RESULT she repeats or invents, inline or on its own line.
+    .replace(/\bRESULT\s+[a-z_]+\s*:\s*(?:\{[\s\S]*?\}|\[[\s\S]*?\])/g, '')
     .replace(/^\s*RESULT\b.*$/gim, '')
+    // Tool calls in function form: wikipedia(topic="Alan Turing").
+    .replace(/\b[a-z][a-z_]{1,30}\(\s*[a-z_]+\s*=\s*(?:"[^"]*"|'[^']*'|[\w.]+)[^)]*\)/g, '')
+    // A JSON object (a copied tool result): {"title": "…", "summary": "…"}.
+    .replace(/\{\s*"[\w ]{1,40}"\s*:[\s\S]*?\}(?=\s|$)/g, '')
+    // Her replies are spoken: no markdown, citation marks or bullets.
+    .replace(/\*\*([^*\n]+)\*\*|__([^_\n]+)__/g, '$1$2')
+    .replace(/(^|\s)\*([^*\n]+)\*(?=\s|[.,!?]|$)/g, '$1$2')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/^\s*(?:[-*•]|\d+[.)])\s+/gm, '')
+    .replace(/\s*\[(?:\d+|citation needed|note \d+)\]/gi, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 

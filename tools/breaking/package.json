@@ -1,0 +1,11 @@
+{
+  "name": "lain-breaking",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The Breaking bot as a container: dist/breaking.cjs (bundled by build.sh) plus Gun, which loads its own files at runtime.",
+  "main": "dist/breaking.cjs",
+  "dependencies": {
+    "gun": "0.2020.1241",
+    "ws": "7.5.10"
+  }
+}

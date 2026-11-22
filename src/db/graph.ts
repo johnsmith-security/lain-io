@@ -52,6 +52,9 @@ export function createGun(platform: Platform, peers: string[]): any {
   } else {
     opt.radisk = false;
     opt.file = false;
+    // Gun's Node build otherwise writes server stats into its own package folder every few seconds
+    // (node_modules/gun/stats.radata), which crashes on a read-only filesystem (the Breaking container).
+    opt.stats = false;
   }
   return Gun(opt);
 }

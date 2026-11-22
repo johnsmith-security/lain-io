@@ -7,6 +7,7 @@ import { AppRegistry } from 'react-native';
 import { LainAi } from '../../../modules/lain-ai/src';
 import { getDb, initDb, type LainDb, type Settings } from '../../db/native';
 import { errorMessage } from '../../lib/alerts';
+import { checkInbox } from '../messages/inbox';
 import { runEval } from './assistant/eval';
 import { CHAT_ID, converse, systemPromptFor } from './brain';
 
@@ -62,6 +63,12 @@ export function startHeadlessBrain() {
   // Developer measurement of tool choice (eval.ts), started over adb.
   AppRegistry.registerHeadlessTask('LainEval', () => async ({ mode, model }: { mode: string; model?: string }) => {
     try { await runEval(await database(), mode === 'all' ? 'all' : 'routed', model); } catch (e) { console.warn('[Lain eval] failed', e); }
+  });
+  // The periodic direct-message check (messages/inbox.ts), started by Android about every 15 minutes.
+  AppRegistry.registerHeadlessTask('LainInbox', () => async () => {
+    try { console.info('[Lain inbox] posted', await checkInbox(await database())); }
+    catch (e) { console.warn('[Lain inbox] check failed', e); }
+    finally { LainAi?.inboxDone?.(); }
   });
   LainAi.coreAttach();
 }
