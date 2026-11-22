@@ -207,7 +207,7 @@ That makes 37 tools. The router still offers at most 6 per message. Read-only on
 5. **Proactive help.**
    - Notification triage through `NotificationListenerService`: "three messages, one matters". This is a sensitive permission and the plan is on-device only.
    - Weather in the brief. It needs location and one network call (Open-Meteo, no key).
-6. **The home brain.**
+6. **The home brain.** Superseded by [PLAN-desktop.md](PLAN-desktop.md) (Lain I/O Desktop on Tauri v2: bigger models, MCP plugins, serving your phones).
    - Hard requests (multi-step plans, long text) go, encrypted end to end, to the user's own machine: Ollama with Qwen3 8B.
    - They travel over a Gun mailbox or a direct WebSocket, paired by QR. Nothing passes through a third party.
    - The phone decides: simple requests stay local, and it escalates when E2B's answer is "I can't" or a tool call fails twice.
