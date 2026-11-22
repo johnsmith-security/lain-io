@@ -3,6 +3,8 @@
 import './src/db/polyfills';
 // Lain answers the assistant panel even when no screen is open (docs/PLAN-3d-widget.md §2).
 import './src/features/lain/headless';
+// Desktop: plugin tools from lain-server (nothing on the phone).
+import './src/desktop/plugins';
 import { registerRootComponent } from 'expo';
 import App from './src/app/App';
 

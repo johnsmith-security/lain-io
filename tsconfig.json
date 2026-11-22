@@ -1,4 +1,13 @@
 {
   "extends": "expo/tsconfig.base",
-  "compilerOptions": { "strict": true }
+  "compilerOptions": {
+    "strict": true
+  },
+  "exclude": [
+    "node_modules",
+    "desktop/src-tauri/target",
+    "desktop/web-dist",
+    "android",
+    "ios"
+  ]
 }

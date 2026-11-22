@@ -8,7 +8,7 @@ import { resolvePending, runTurn, type Pending, type Turn } from './assistant/ag
 import { buildBrief, composeSystemPrompt, memoryFacts, wantsBrief } from './assistant/context';
 import { readApproval } from './assistant/protocol';
 import { pickTools } from './assistant/router';
-import { TOOLS, toolsLine, type ToolEnv } from './assistant/tools';
+import { TOOLS, toolAvailable, toolsLine, type ToolEnv } from './assistant/tools';
 import { nowLine } from './assistant/when';
 import { buildDigest, markCaughtUp, wantsCatchUp } from './digest';
 
@@ -130,7 +130,7 @@ export function converse(text: string, { env, systemPrompt, speak = true }: Cont
     if ((asksBrief || asksCatchUp) && env.locked) return { answer: 'Unlock your phone first, then ask me again.', ran: [], spoken: false };
 
     // Only the tools this message points to (router.ts): a 2B model picks well from a few.
-    const offered = pickTools(text);
+    const offered = pickTools(text, undefined, toolAvailable);
     let modelPrompt = `${toolsLine(offered)}\n${note}${text}`;
     let caughtUpAt = 0;
     if (asksBrief) {

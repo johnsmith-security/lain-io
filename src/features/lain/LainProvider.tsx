@@ -4,7 +4,7 @@
 // user's Gun graph (encrypted, ~pub/lain/chats/main, persisted on the device with
 // radisk), so it survives restarts.
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { Alert, AppState, Linking, PermissionsAndroid, TextInput } from 'react-native';
+import { Alert, AppState, Linking, PermissionsAndroid, Platform, TextInput } from 'react-native';
 
 type TextInputHandle = ComponentRef<typeof TextInput>;
 import { LAIN_VOICE_URL, LainAi, isInstalled, resolveModel, type LainModel, type VoiceEffect } from '../../../modules/lain-ai/src';
@@ -262,8 +262,10 @@ export function LainProvider({ children }: { children: React.ReactNode }) {
     if (statusRef.current === 'listening') { setVoiceMode(false); await LainAi.stopListening(); return; }
     if (statusRef.current === 'speaking') { setVoiceMode(false); await LainAi.stopSpeaking?.(); return; }
     if (statusRef.current !== 'ready') return;
-    const permission = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
-    if (permission !== PermissionsAndroid.RESULTS.GRANTED) {
+    // Android asks here; the desktop's webview asks when listening starts.
+    // Android asks here; the desktop's webview asks when listening starts (PermissionsAndroid doesn't exist there).
+    const granted = Platform.OS !== 'android' || (await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO)) === PermissionsAndroid.RESULTS.GRANTED;
+    if (!granted) {
       setError('Microphone permission is needed for voice chat. You can still type to Lain.');
       return;
     }

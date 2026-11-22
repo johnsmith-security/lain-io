@@ -33,6 +33,9 @@ function needsNative<K extends keyof NonNullable<typeof LainAi>>(name: K): NonNu
   return (fn as any).bind(LainAi);
 }
 
+/** Android permission names; empty on desktop, where PermissionsAndroid doesn't exist. */
+const PERMS = (PermissionsAndroid?.PERMISSIONS ?? {}) as typeof PermissionsAndroid.PERMISSIONS;
+
 async function allowed(permission: (typeof PermissionsAndroid.PERMISSIONS)[keyof typeof PermissionsAndroid.PERMISSIONS]): Promise<boolean> {
   if (Platform.OS !== 'android') return false;
   try {
@@ -53,7 +56,7 @@ function unlocked(env: ToolEnv) {
 export async function allowNotifications(): Promise<boolean> {
   if (Platform.OS !== 'android') return false;
   if (Number(Platform.Version) < 33) return true;
-  return allowed(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+  return allowed(PERMS.POST_NOTIFICATIONS);
 }
 
 async function resolveUser(env: ToolEnv, raw: unknown): Promise<{ pub: string; username: string }> {
@@ -88,7 +91,7 @@ export async function dayPlan(env: ToolEnv, offsetDays = 0): Promise<{ day: stri
   let events: string[] = [];
   let calendar: 'ok' | 'off' | 'unavailable' = 'unavailable';
   if (LainAi?.calendarEvents) {
-    if (await allowed(PermissionsAndroid.PERMISSIONS.READ_CALENDAR)) {
+    if (await allowed(PERMS.READ_CALENDAR)) {
       const found = await LainAi.calendarEvents(from, to).catch(() => []);
       events = found.map((e) => `${e.allDay ? 'all day' : `${hhmm(e.start)}–${hhmm(e.end)}`} ${e.title}${e.location ? ` (${e.location})` : ''}`);
       calendar = 'ok';
@@ -285,7 +288,7 @@ async function resolveContact(raw: unknown): Promise<Contact> {
   const who = text(raw, 60);
   if (!who) throw new Error('Who? Give a name or a number.');
   if (/^[+\d][\d\s().-]{4,}$/.test(who)) return { name: who, number: who.replace(/[^\d+]/g, ''), type: '' };
-  if (!(await allowed(PermissionsAndroid.PERMISSIONS.READ_CONTACTS))) throw new Error('contacts permission is off; the user can allow it in the app');
+  if (!(await allowed(PERMS.READ_CONTACTS))) throw new Error('contacts permission is off; the user can allow it in the app');
   const found = await needsNative('findContacts')(who);
   if (!found.length) throw new Error(`no contact called ${who}`);
   const sameName = found.filter((c) => c.name.toLowerCase() === found[0].name.toLowerCase());
@@ -310,7 +313,7 @@ const PHONE_TOOLS: Tool[] = [
     async run(args, env) {
       unlocked(env);
       const c = await resolveContact(args.who ?? args.name ?? args.to ?? args.number);
-      await allowed(PermissionsAndroid.PERMISSIONS.CALL_PHONE);
+      await allowed(PERMS.CALL_PHONE);
       const how = await needsNative('placeCall')(c.number);
       return how === 'calling' ? { calling: c.name } : { opened_dialer: c.name, note: 'the user taps call' };
     },
@@ -434,7 +437,7 @@ async function weatherPlace(raw: unknown): Promise<Place> {
     if (!place) throw new Error(`I can't find a place called ${named}`);
     return place;
   }
-  if (!(await allowed(PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION))) throw new Error('location permission is off; ask which city');
+  if (!(await allowed(PERMS.ACCESS_COARSE_LOCATION))) throw new Error('location permission is off; ask which city');
   const here = await needsNative('lastLocation')();
   if (!here) throw new Error('the phone doesn\'t know where it is right now; ask which city');
   return { name: 'here', lat: here.lat, lon: here.lon };
@@ -443,7 +446,7 @@ async function weatherPlace(raw: unknown): Promise<Place> {
 /** For the morning brief: today's weather here, or null when the location isn't allowed (never asks). */
 export async function briefWeather(): Promise<string | null> {
   try {
-    if (Platform.OS !== 'android' || !(await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION))) return null;
+    if (Platform.OS !== 'android' || !(await PermissionsAndroid.check(PERMS.ACCESS_COARSE_LOCATION))) return null;
     const here = await LainAi?.lastLocation?.();
     if (!here) return null;
     const f = await forecast(here.lat, here.lon);
@@ -558,7 +561,7 @@ const MORE_PHONE_TOOLS: Tool[] = [
       unlocked(env);
       const who = text(args.who ?? args.name, 60);
       if (!who) throw new Error('Whose number?');
-      if (!(await allowed(PermissionsAndroid.PERMISSIONS.READ_CONTACTS))) throw new Error('contacts permission is off; the user can allow it in the app');
+      if (!(await allowed(PERMS.READ_CONTACTS))) throw new Error('contacts permission is off; the user can allow it in the app');
       const found = await needsNative('findContacts')(who);
       if (!found.length) return { found: false, who };
       return { contacts: found.map((c) => `${c.name}${c.type ? ` (${c.type})` : ''}: ${c.number}`) };
@@ -750,9 +753,62 @@ function words(s: string): Set<string> {
   return new Set(s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1 && !STOP.has(w)));
 }
 
+// ---------------- plugins (desktop) ----------------
+
 const ALL_TOOLS = [...TOOL_LIST, ...LIST_TOOLS, ...PHONE_TOOLS, ...MORE_PHONE_TOOLS, ...KNOWLEDGE_TOOLS];
 export const TOOLS = new Map(ALL_TOOLS.map((t) => [t.name, t]));
 export const TOOL_NAMES = new Set(TOOLS.keys());
+
+/**
+ * The native functions each tool needs. A tool whose functions this build doesn't have (the
+ * phone's timers and calls on desktop, for example) is never offered.
+ */
+const NEEDS: Record<string, string[]> = {
+  set_timer: ['setTimer'], set_alarm: ['setAlarm'], add_event: ['addCalendarEvent'], clock: ['clockAction'],
+  call: ['placeCall', 'findContacts'], text: ['composeText'], contact_info: ['findContacts'], send_via: ['shareText'],
+  flashlight: ['setTorch'], volume: ['setVolume'], do_not_disturb: ['setDoNotDisturb'], routine: ['setDoNotDisturb'],
+  open_app: ['openApp'], navigate: ['navigate'], music: ['mediaControl'], now_playing: ['nowPlaying'],
+  battery: ['battery'], settings_panel: ['settingsPanel'], notifications: ['listNotifications'], reply: ['replyToNotification'],
+};
+export function toolAvailable(name: string): boolean {
+  if (!TOOLS.has(name)) return false;
+  const lain = LainAi as Record<string, unknown> | null;
+  return (NEEDS[name] ?? []).every((fn) => typeof lain?.[fn] === 'function');
+}
+
+/** A plugin's tool (desktop, MCP), as lain-server lists it. */
+export type PluginToolInfo = {
+  name: string; plugin: string; tool: string; description: string; permission: 'ask' | 'allow' | 'off';
+  inputSchema: { properties?: Record<string, { type?: string; description?: string }>; required?: string[] } | null;
+};
+
+/**
+ * Makes plugin tools Lain tools (desktop). Tools set to "ask" in the plugin manager ask first,
+ * like posting does; "allow" ones run straight away. Returns the names added.
+ */
+export function registerPluginTools(list: PluginToolInfo[], call: (name: string, args: Record<string, unknown>, approved: boolean) => Promise<{ result?: unknown; error?: string }>): string[] {
+  for (const name of [...TOOLS.keys()]) if ((TOOLS.get(name) as Tool & { plugin?: boolean }).plugin) { TOOLS.delete(name); TOOL_NAMES.delete(name); }
+  for (const t of list) {
+    if (t.permission === 'off' || TOOLS.has(t.name)) continue;
+    const props = Object.entries(t.inputSchema?.properties ?? {}).slice(0, 6);
+    const shape = props.length ? `{${props.map(([k, v]) => `"${k}"${t.inputSchema?.required?.includes(k) ? '' : '?'}: ${v.type ?? 'value'}`).join(', ')}}` : '{}';
+    const run = async (args: Record<string, unknown>, approved: boolean) => {
+      const out = await call(t.name, args, approved);
+      if (out.error) throw new Error(out.error);
+      return { result: out.result };
+    };
+    const tool: Tool & { plugin: true } = {
+      plugin: true,
+      name: t.name,
+      usage: `${shape}: ${t.description || t.tool} (plugin: ${t.plugin})`,
+      ...(t.permission === 'ask' ? { confirm: async (args: Record<string, unknown>) => `Use ${t.plugin} to ${t.tool.replace(/_/g, ' ')}${Object.keys(args).length ? ` (${Object.entries(args).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join(', ').slice(0, 160)})` : ''}?` } : {}),
+      run: (args) => run(args, true),
+    };
+    TOOLS.set(t.name, tool);
+    TOOL_NAMES.add(t.name);
+  }
+  return list.filter((t) => t.permission !== 'off').map((t) => t.name);
+}
 
 /**
  * The tools offered with one message (router.ts picks them), as the lines the model reads.

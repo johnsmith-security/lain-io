@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Image, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
-import { WebView } from 'react-native-webview';
+import { WebView } from './webview';
 import { C } from '../../theme/colors';
 import { InlineVideo } from './InlineVideo';
 import { embedUrl, externalMediaUrl } from './mediaLinks';

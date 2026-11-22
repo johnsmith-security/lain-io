@@ -51,15 +51,34 @@ export const TRIGGERS: Record<string, RegExp> = {
   convert: /\bconvert\b|\bhow many \w+ (are )?in\b|\b(in|to|into) (km|kilometers?|kilometres?|miles?|kg|kilos?|pounds?|lbs?|celsius|fahrenheit|kelvin|feet|foot|meters?|metres?|cm|inches|liters?|litres?|gallons?|cups?|ounces?|oz|grams?|mph|km\/h|minutes|hours|seconds|gb|mb)\b/,
 };
 
-/** The tools for `message`, best first: the ones whose trigger matches, in the order of TRIGGERS. */
-export function pickTools(message: string, max = MAX_TOOLS): string[] {
+/** Plugin tools (desktop): picked when the message shares words with their name and description. */
+const pluginWords = new Map<string, Set<string>>();
+const STOP = new Set(['the', 'and', 'for', 'with', 'from', 'this', 'that', 'into', 'your', 'tool', 'tools', 'use', 'get', 'set', 'list', 'given', 'entity', 'value', 'plugin']);
+const wordsOf = (s: string) => new Set(s.toLowerCase().replace(/[_-]/g, ' ').split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !STOP.has(w)).map((w) => w.replace(/s$/, '')));
+
+export function setPluginTools(tools: Array<{ name: string; tool: string; plugin: string; description: string }>) {
+  pluginWords.clear();
+  for (const t of tools) pluginWords.set(t.name, wordsOf(`${t.tool} ${t.plugin} ${t.description}`));
+}
+
+/**
+ * The tools for `message`, best first: the ones whose trigger matches, in the order of TRIGGERS,
+ * then plugin tools by shared words. `available` drops tools this build can't run (on desktop,
+ * the phone's timers and calls).
+ */
+export function pickTools(message: string, max = MAX_TOOLS, available: (name: string) => boolean = () => true): string[] {
   const text = message.toLowerCase();
   const picked: string[] = [];
   // "what about Alan Turing?": a follow-up naming someone (capitalized) is a lookup.
   const followUp = /\b[Ww]hat about [A-Z][\w'.-]+/.test(message);
   for (const [tool, trigger] of Object.entries(TRIGGERS)) {
-    if (trigger.test(text) || (tool === 'wikipedia' && followUp)) picked.push(tool);
     if (picked.length >= max) break;
+    if ((trigger.test(text) || (tool === 'wikipedia' && followUp)) && available(tool)) picked.push(tool);
+  }
+  if (pluginWords.size && picked.length < max) {
+    const said = wordsOf(message);
+    const scored = [...pluginWords].map(([name, w]) => ({ name, score: [...said].filter((x) => w.has(x)).length })).filter((x) => x.score >= 1).sort((a, b) => b.score - a.score);
+    for (const x of scored) { if (picked.length >= max) break; if (available(x.name)) picked.push(x.name); }
   }
   return picked;
 }

@@ -14,7 +14,11 @@
     "bot": "tsx tools/wired-bot.ts",
     "bot:breaking": "tsx tools/breaking-bot.ts",
     "tools:spec": "tsx scripts/tools-spec.ts",
-    "relay:docker": "cd relay && docker compose up --build -d"
+    "relay:docker": "cd relay && docker compose up --build -d",
+    "desktop:server": "tsx server/index.ts",
+    "desktop:web": "expo export -p web --output-dir desktop/web-dist",
+    "desktop:dev": "npm run desktop:web && tauri dev",
+    "desktop:build": "node scripts/desktop-build.mjs"
   },
   "expo": {
     "autolinking": {
@@ -22,7 +26,12 @@
     }
   },
   "dependencies": {
+    "@expo/metro-runtime": "~58.0.17",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@privacyresearch/libsignal-protocol-typescript": "^0.0.16",
+    "@tauri-apps/api": "^2.12.5",
+    "@tauri-apps/plugin-http": "^2.9.0",
+    "@tauri-apps/plugin-opener": "^2.7.3",
     "base64-js": "^1.5.1",
     "expo": "~58.0.0",
     "expo-asset": "~58.0.20",
@@ -37,15 +46,19 @@
     "expo-video": "~58.0.13",
     "expo-video-thumbnails": "~58.0.2",
     "gun": "0.2020.1241",
+    "nodemailer": "^10.6.1",
     "react": "19.3.0",
+    "react-dom": "19.3.0",
     "react-native": "0.88.0",
     "react-native-nitro-modules": "^0.37.2",
     "react-native-quick-base64": "^3.0.1",
     "react-native-quick-crypto": "^1.1.9",
+    "react-native-web": "^0.21.4",
     "react-native-webview": "14.0.1",
     "three": "0.162.0"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.12.6",
     "@types/react": "~19.3.0",
     "@types/three": "^0.162.0",
     "tsx": "^4.23.15",

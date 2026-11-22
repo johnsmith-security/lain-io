@@ -4,7 +4,7 @@ import { File } from 'expo-file-system';
 import { GLView, ExpoWebGLRenderingContext } from 'expo-gl';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { ActivityIndicator, LayoutChangeEvent, PanResponder, PixelRatio, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, LayoutChangeEvent, PanResponder, PixelRatio, Platform, StyleSheet, Text, View } from 'react-native';
 import { C } from '../../theme/colors';
 import { themedStyles } from '../../theme/themedStyles';
 import type { MouthTrack } from './mouth';
@@ -184,7 +184,10 @@ export default function AvatarScene({ animationState = 'ready', stageHeight = 30
       const asset = Asset.fromModule(MODEL_ASSET);
       await asset.downloadAsync();
       if (!asset.localUri) throw new Error('GLB asset did not resolve to a local file.');
-      const fileBytes = await new File(asset.localUri).bytes();
+      // Web (desktop): the asset is a URL; on the phone, a local file.
+      const fileBytes = Platform.OS === 'web'
+        ? new Uint8Array(await (await fetch(asset.localUri)).arrayBuffer())
+        : await new File(asset.localUri).bytes();
       const arrayBuffer = removeMissingTextureReferences(Uint8Array.from(fileBytes).buffer);
       // Three.js r162 reads navigator.userAgent when constructing GLTFLoader.
       // React Native may expose navigator without that browser-only property.

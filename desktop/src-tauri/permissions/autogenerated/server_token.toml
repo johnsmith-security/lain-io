@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-server-token"
+description = "Enables the server_token command without any pre-configured scope."
+commands.allow = ["server_token"]
+
+[[permission]]
+identifier = "deny-server-token"
+description = "Denies the server_token command without any pre-configured scope."
+commands.deny = ["server_token"]

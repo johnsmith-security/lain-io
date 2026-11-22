@@ -1,6 +1,27 @@
 # Lain I/O Desktop (Tauri v2)
 
-Status: **plan** (2026-11-22). Nothing is built yet.
+Status: **first version built on macOS** (2026-11-22). Decided:
+- **Headless is skipped for now.**
+- **Web search** is DuckDuckGo's official Instant Answer API: answers and related links. DuckDuckGo has no public full-results API, and scraping its pages isn't allowed. A full-results provider can come later as a plugin.
+- **Your own relay** is on by default.
+
+What works:
+- The whole app in a Tauri 2 window, built from the same `src/` as the phone, using the `.web.ts` twins listed in §3.
+- **lain-server** (`server/`), compiled with Bun and started by the app:
+  - your own relay (LAN-reachable, enforcing moderation);
+  - Gemma 4 26B-A4B through llama.cpp, with a CPU fallback;
+  - web search and the MCP plugin host with per-tool permissions;
+  - Settings → This computer / Plugins.
+
+Not yet:
+- **Voice:** uses macOS speech, not Kokoro. Listening only works where the webview has speech recognition.
+- **Phones:** pairing and using the desktop's model (§6).
+- **Distribution:** desktop notifications, the DMG, signing, Windows and Linux.
+
+How to work on it:
+- Build: `npm run desktop:build`, or `scripts/desktop-dev.sh` (logs in `/tmp/lainapp.log`, plus `lain-server.log` and `lain-app.log` in the app's data folder).
+
+Why the app is served from `http://localhost:52463` and not `tauri://`: WebKit blocks plain `http`/`ws` requests from a secure `tauri://` page, even to 127.0.0.1, and lain-server and the relay are plain `http`/`ws` on this computer.
 
 The same Lain I/O app on Windows, macOS and Linux: feed, messages, friends, settings, and Lain with her 3D avatar and voice. On top of that it adds three things the phone can't do:
 

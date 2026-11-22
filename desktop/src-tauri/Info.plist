@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- lain-server and your own relay run on this computer over plain http/ws (127.0.0.1 and your
+       home network). Everything else stays https only. -->
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
+  <!-- Talking to Lain (push-to-talk). -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Lain IO uses the microphone when you talk to Lain.</string>
+  <!-- Finding your phones on the home network to pair them. -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Lain IO serves your phones on your home network: your own relay, Lain's model and plugins.</string>
+</dict>
+</plist>

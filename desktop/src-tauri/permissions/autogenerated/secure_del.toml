@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-secure-del"
+description = "Enables the secure_del command without any pre-configured scope."
+commands.allow = ["secure_del"]
+
+[[permission]]
+identifier = "deny-secure-del"
+description = "Denies the secure_del command without any pre-configured scope."
+commands.deny = ["secure_del"]

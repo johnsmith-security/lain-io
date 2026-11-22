@@ -24,3 +24,10 @@ tools/.breaking-state.json
 modules/*/android/build/
 modules/*/android/.gradle/
 .DS_Store
+
+# Desktop build output (docs/PLAN-desktop.md)
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+desktop/src-tauri/binaries/
+desktop/web-dist/
+.*.bun-build

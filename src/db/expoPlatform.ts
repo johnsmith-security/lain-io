@@ -7,6 +7,7 @@
 import * as SecureStore from 'expo-secure-store';
 import { openDatabaseSync, type SQLiteDatabase } from 'expo-sqlite';
 import { randomBytes } from './encoding';
+import type { LainDbConfig } from './config';
 import type { LocalKV, Platform, SecureKV } from './platform';
 
 const DB_KEY = 'lain.dbkey.v1';
@@ -42,4 +43,9 @@ export async function createExpoPlatform(): Promise<Platform> {
   // Must be the first statement on the connection. Ignored when SQLCipher isn't compiled in.
   db.execSync(`PRAGMA key = "x'${key}'";`);
   return { kv: sqliteKV(db), secure: expoSecure, persistGun: true, fetch: globalThis.fetch.bind(globalThis) };
+}
+
+/** Config the platform adds (the desktop puts its own relay first); nothing on the phone. */
+export function platformConfig(_base: LainDbConfig): Partial<LainDbConfig> {
+  return {};
 }

@@ -1,0 +1,33 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The Lain IO web app (served from http://localhost:52463): its own commands, outbound HTTPS (no CORS) and opening links.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-app-log",
+    "allow-server-token",
+    "allow-secure-get",
+    "allow-secure-set",
+    "allow-secure-del",
+    "opener:default",
+    {
+      "identifier": "http:default",
+      "allow": [
+        {
+          "url": "https://*"
+        },
+        {
+          "url": "http://127.0.0.1:*"
+        }
+      ]
+    }
+  ],
+  "remote": {
+    "urls": [
+      "http://localhost:52463"
+    ]
+  }
+}
