@@ -1,18 +1,19 @@
 // LainAi on the desktop (docs/PLAN-desktop.md §3): the same interface as the phone's native module
 // (index.ts), so the Lain tab, the brain and the tools run unchanged. Behind it:
 //   - the model: lain-server on this computer, running llama.cpp (Gemma 4 26B-A4B on a 24 GB Mac)
-//   - her voice: macOS's speech for now (sentence by sentence, as replies stream in)
+//   - her voice: the phone's voice (Kokoro + Wired FX) made by lain-server (server/voice.ts) and
+//     played here, sentence by sentence as replies stream in, with lip sync
 //   - listening: the webview's speech recognition, when the system provides it
 //   - desktop extras: web search (DuckDuckGo), plugins (MCP), the model download
 // Phone-only functions (timers, calls, notifications…) are left out, so those tools are hidden.
 import { SERVER_URL, server, serverToken } from '../../../src/desktop/bridge';
 import type { LainAi as NativeLainAi } from './index';
-import { MODELS, resolveModel as resolvePhoneModel, type LainModel, type ModelOptions } from './models';
+import { MODELS, STOCK_PROMPT, resolveModel as resolvePhoneModel, type LainModel, type ModelOptions } from './models';
 
 export * from './models';
 export type { CalendarEvent, VoiceMouth, ModelDownloadProgress, VoiceEffect, NativeSpeechState, AvatarLook, SurfaceStatus } from './index';
-export const GEMMA_MODEL_URL = '';
-export const LAIN_VOICE_URL = '';
+/** lain-server downloads the voice itself; kept for the shared interface. */
+export const LAIN_VOICE_URL = 'desktop';
 
 type Listener = (event: any) => void;
 const listeners = new Map<string, Set<Listener>>();
@@ -21,7 +22,11 @@ function emit(name: string, event: unknown) { listeners.get(name)?.forEach((l) =
 /** The conversation lain-server keeps for this window's Lain tab. */
 const CONVERSATION = 'desktop-app';
 
-type Health = { ok: boolean; model: { name: string; state: string; download: { got: number; total: number } | null } };
+type Health = {
+  ok: boolean;
+  model: { name: string; state: string; download: { got: number; total: number } | null };
+  voice?: { installed: boolean; installing: boolean; download: { got: number; total: number } | null; error: string };
+};
 
 /** lain-server's model state, read synchronously (the app asks at start, before rendering). */
 function health(): Health | null {
@@ -33,51 +38,112 @@ function health(): Health | null {
   } catch { return null; }
 }
 
-// ---------------- voice (macOS speech) ----------------
+// ---------------- voice (lain-server makes it, this window plays it) ----------------
 
-const synth = typeof window !== 'undefined' ? window.speechSynthesis : undefined;
-let voice: SpeechSynthesisVoice | null = null;
-function pickVoice() {
-  const voices = synth?.getVoices() ?? [];
-  // A soft English voice; macOS ships Samantha everywhere.
-  voice = voices.find((v) => /samantha/i.test(v.name)) ?? voices.find((v) => v.lang.startsWith('en') && /female|zoe|ava|allison|susan/i.test(v.name)) ?? voices.find((v) => v.lang.startsWith('en')) ?? null;
+type VoiceChunk = { rate: number; pcm: string; mouth?: { step: number; open: string; shape: string } };
+
+let wiredVoice = true;
+let audio: AudioContext | null = null;
+function audioContext(): AudioContext {
+  if (!audio) {
+    audio = new AudioContext({ latencyHint: 'interactive' });
+    console.info(`[voice] audio output opened: ${audio.state}, ${audio.sampleRate} Hz`);
+    audio.onstatechange = () => console.info(`[voice] audio output ${audio?.state}`);
+  }
+  if (audio.state === 'suspended') void audio.resume().catch((e) => console.warn('[voice] audio output could not start:', e));
+  return audio;
 }
-synth?.addEventListener?.('voiceschanged', pickVoice);
-pickVoice();
+// WebKit may only start audio from a click or key press: open (or wake) the output on each one,
+// so it's running by the time her reply arrives.
+if (typeof window !== 'undefined') {
+  const wake = () => { audioContext(); };
+  window.addEventListener('pointerdown', wake, true);
+  window.addEventListener('keydown', wake, true);
+}
 
-let speaking = 0;
 let generation = 0;
-const clean = (t: string) => t.replace(/[*_#`>~]/g, '').replace(/\s+/g, ' ').trim();
+const playing = new Set<AudioBufferSourceNode>();
+
+function pcmOf(b64: string): Float32Array {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Float32Array(bytes.buffer, 0, bytes.length >> 2);
+}
 
 /** One spoken reply, sentence by sentence; `finish` when no more text is coming. */
 function speechStream() {
   const id = ++generation;
-  let queued = 0;
-  let finished = false;
+  const stream = `app-${id}-${Date.now()}`;
+  const live = () => id === generation;
+  let chain: Promise<void> = Promise.resolve();
+  let opened = false;
   let started = false;
+  let nextAt = 0;
+  let lastEnd: Promise<void> = Promise.resolve();
   const done = () => {
-    if (id !== generation) return;
+    if (!live()) return;
     emit('onSpeechDone', { done: true });
     emit('onSpeechState', { state: 'idle' });
   };
+  const play = (chunk: VoiceChunk) => {
+    if (!live() || !chunk.pcm) return;
+    const ctx = audioContext();
+    const samples = pcmOf(chunk.pcm);
+    const buffer = ctx.createBuffer(1, samples.length, chunk.rate);
+    buffer.copyToChannel(samples as Float32Array<ArrayBuffer>, 0);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    // Back to back with what's queued; a little headroom when starting from silence.
+    const at = Math.max(ctx.currentTime + 0.06, nextAt);
+    console.info(`[voice] playing ${buffer.duration.toFixed(2)} s at ${chunk.rate} Hz (output ${ctx.state}, t=${ctx.currentTime.toFixed(2)})`);
+    nextAt = at + buffer.duration;
+    source.start(at);
+    playing.add(source);
+    lastEnd = new Promise((resolve) => { source.onended = () => { playing.delete(source); resolve(); }; });
+    // When this chunk is actually heard, on the wall clock the avatar uses.
+    const heardAt = Date.now() + (at - ctx.currentTime + (ctx.outputLatency || ctx.baseLatency || 0)) * 1000;
+    if (!started) {
+      started = true;
+      setTimeout(() => { if (live()) emit('onSpeechState', { state: 'speaking' }); }, Math.max(0, heardAt - Date.now()));
+    }
+    if (chunk.mouth) emit('onVoiceMouth', { at: heardAt, step: chunk.mouth.step, open: chunk.mouth.open, shape: chunk.mouth.shape });
+  };
+  // In order: the Wired texture is one continuous sound, so parts are made one after another.
+  const step = (body: Record<string, unknown>) => {
+    chain = chain.then(async () => {
+      if (!live()) return;
+      try {
+        play(await server<VoiceChunk>('/lain/voice/say', { stream, wired: wiredVoice, ...body }));
+      } catch (error) {
+        console.warn('[voice] could not make her voice:', error);
+        if (!live()) return;
+        generation++;
+        emit('onSpeechError', { message: `Lain’s voice failed: ${(error as Error).message}` });
+        emit('onSpeechState', { state: 'idle' });
+      }
+    });
+  };
   return {
     append(text: string) {
-      const t = clean(text);
-      if (!t || !synth || id !== generation) return;
-      const u = new SpeechSynthesisUtterance(t);
-      if (voice) u.voice = voice;
-      u.rate = 0.95;
-      u.pitch = 1.1;
-      queued++;
-      u.onstart = () => { if (!started && id === generation) { started = true; speaking++; emit('onSpeechState', { state: 'speaking' }); } };
-      u.onend = u.onerror = () => { queued--; if (finished && queued === 0) { speaking = Math.max(0, speaking - 1); done(); } };
-      synth.speak(u);
+      if (!text.trim() || !live()) return;
+      console.info(`[voice] say: ${text.trim().slice(0, 60)}`);
+      if (!opened) { opened = true; void audioContext(); step({ part: 'open' }); }
+      step({ text });
     },
     finish() {
-      finished = true;
-      if (queued === 0) done();
+      if (!opened) { done(); return; }
+      step({ part: 'close' });
+      chain = chain.then(() => lastEnd).then(done);
     },
   };
+}
+
+function stopAudio() {
+  generation++;
+  for (const source of playing) { try { source.stop(); } catch { /* already stopped */ } }
+  playing.clear();
 }
 
 // ---------------- listening (speech recognition, where the system has it) ----------------
@@ -162,6 +228,7 @@ const desktop = {
     let said = 0;
     let mode = speak ? 0 : -1; // 0 undecided, 1 speaking, -1 silent
     let voiceOut: ReturnType<typeof speechStream> | null = null;
+    console.info(`[voice] reply streaming, speak=${speak}`);
     const feed = (final: boolean) => {
       if (mode === 0) {
         const head = full.trimStart();
@@ -193,14 +260,28 @@ const desktop = {
   async resetConversation(systemPrompt: string) { await server('/lain/reset', { conversation: CONVERSATION, system: systemPrompt }); return true; },
   async unloadModel() { await server('/lain/model/stop', {}); return true; },
 
-  getVoiceStatus() { return { installed: Boolean(synth), installing: false, effect: 'clean' as const }; },
-  async downloadVoice() { return true; },
-  setVoiceEffect() { return true; },
-  async speak(text: string) { const s = speechStream(); s.append(text); s.finish(); return true; },
-  async stopSpeaking() { generation++; synth?.cancel(); emit('onSpeechDone', { done: true }); emit('onSpeechState', { state: 'idle' }); return true; },
+  getVoiceStatus() {
+    const v = health()?.voice;
+    return { installed: Boolean(v?.installed), installing: Boolean(v?.installing), effect: wiredVoice ? 'wired' as const : 'clean' as const };
+  },
+  /** lain-server downloads her voice (about 100 MB); progress is reported like the phone's. */
+  async downloadVoice(_url?: string) {
+    await server('/lain/voice/download', {});
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 700));
+      const v = health()?.voice;
+      if (!v) continue;
+      if (v.download) emit('onVoiceDownloadProgress', { downloadedBytes: v.download.got, totalBytes: v.download.total });
+      if (v.installed) return true;
+      if (!v.installing) throw new Error(v.error || 'The voice download stopped.');
+    }
+  },
+  setVoiceEffect(effect: 'wired' | 'clean') { wiredVoice = effect !== 'clean'; return true; },
+  async speak(text: string) { console.info(`[voice] speak (${text.length} chars)`); const s = speechStream(); s.append(text); s.finish(); return true; },
+  async stopSpeaking() { stopAudio(); emit('onSpeechDone', { done: true }); emit('onSpeechState', { state: 'idle' }); return true; },
   async startListening() {
     if (!RecognitionCtor) throw new Error('Talking to Lain on this computer comes in a later update. You can type to her.');
-    synth?.cancel();
+    stopAudio();
     recognition?.abort();
     const r: Recognition = new RecognitionCtor();
     r.lang = navigator.language || 'en-US';
@@ -240,6 +321,8 @@ const desktop = {
   /** This computer: model, own relay (addresses your phones can use), plugins. */
   desktopStatus: () => server<DesktopStatus>('/lain/status'),
   downloadDesktopModel: (id?: string) => server('/lain/model/download', { id }),
+  /** Your phones using this computer's model: serving on/off, block or forget a phone. */
+  setLink: (options: { enabled?: boolean; relay?: boolean; device?: string; blocked?: boolean; forget?: boolean }) => server<LinkStatus>('/lain/link', options),
   /** DuckDuckGo (Instant Answers): short answers and related links. */
   webSearch: (query: string) => server<WebSearch>(`/lain/search?q=${encodeURIComponent(query)}&max=5`),
   plugins: () => server<DesktopPlugin[]>('/lain/plugins'),
@@ -266,7 +349,16 @@ export type DesktopStatus = {
   model: { id: string; name: string; state: string; error: string; download: { got: number; total: number } | null; ramGb: number; catalog: Array<{ id: string; name: string; sizeGb: number; downloaded: boolean; fits: boolean }> };
   relay: { port: number; peers: string[]; addresses: string[] };
   plugins: Array<{ id: string; name: string; enabled: boolean; connected: boolean; error?: string; tools: number }>;
+  link: LinkStatus;
   dataDir: string;
+};
+export type LinkStatus = {
+  id: string; name: string; port: number; enabled: boolean;
+  /** Someone is signed in, so phones of that account can connect. */
+  ready: boolean;
+  /** Reachable from anywhere through the relay (lain-relay's LinkRoom). */
+  relay: { enabled: boolean; available: boolean; state: 'off' | 'connecting' | 'connected' | 'error'; host: string };
+  devices: Array<{ id: string; name: string; firstSeen: number; lastSeen: number; blocked?: boolean; connected: boolean; via?: 'wifi' | 'relay' }>;
 };
 
 export const LainAi = desktop as unknown as NonNullable<typeof NativeLainAi> & typeof desktop;
@@ -274,7 +366,7 @@ export const LainAi = desktop as unknown as NonNullable<typeof NativeLainAi> & t
 /** On desktop every model id runs as this computer's model (with the stock persona prompt). */
 export function resolveModel(_id: string | undefined | null, _options: ModelOptions = {}): LainModel {
   const name = health()?.model.name ?? 'this computer';
-  return { ...MODELS['gemma-4-e2b'], name: `${name} · this computer`, tag: 'ON THIS COMPUTER', detail: 'Runs on this computer with llama.cpp, private and offline.', file: 'desktop' };
+  return { ...MODELS['lain-000'], systemPrompt: STOCK_PROMPT, version: undefined, manifestUrl: undefined, name: `${name} · this computer`, tag: 'ON THIS COMPUTER', detail: 'Runs on this computer with llama.cpp, private and offline.', file: 'desktop' };
 }
 void resolvePhoneModel;
 

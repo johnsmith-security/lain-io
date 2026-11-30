@@ -11,6 +11,8 @@ import { API_PORT, DATA_DIR, NETWORK, RELAY_PORT, TOKEN, log } from './config';
 import { CATALOG, chooseModel, downloadModel, generate, loadModel, modelStatus, resetConversation, stopModel } from './models';
 import { callTool, listPlugins, pluginTools, removePlugin, savePlugin, startPlugins, stopPlugins } from './plugins';
 import { search } from './search';
+import { linkStatus, setLinkKey, setLinkOptions, startLink } from './link';
+import { installVoice, prepareVoice, runVoiceWorker, say, stopVoice, voiceStatus } from './voice';
 
 // The relay is the same code as the public relays (relay/server.js), run as yours.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -28,8 +30,13 @@ const routes: Record<string, Handler> = {
     model: modelStatus(),
     relay: { port: RELAY_PORT, peers: NETWORK.peers, addresses: lanAddresses().map((a) => `ws://${a}:${RELAY_PORT}/gun`) },
     plugins: listPlugins().map((p) => ({ id: p.id, name: p.name, enabled: p.enabled, connected: p.connected, error: p.error, tools: p.tools.length })),
+    link: linkStatus(),
     dataDir: DATA_DIR,
   }),
+  /** The signed-in account's link key (null when signed out), so your phones can connect. */
+  'POST /lain/link/key': async (b) => { setLinkKey(typeof b.key === 'string' && b.key ? b.key : null); return linkStatus(); },
+  'POST /lain/link': async (b) => setLinkOptions(b),
+  'GET /lain/link': async () => ({ ...linkStatus(), addresses: lanAddresses() }),
   'POST /lain/model/load': async (b) => loadModel(b.id),
   'POST /lain/model/download': async (b) => {
     const m = CATALOG.find((c) => c.id === b.id) ?? chooseModel();
@@ -55,6 +62,9 @@ const routes: Record<string, Handler> = {
     return undefined;
   },
   'GET /lain/search': async (_b, url) => search(url.searchParams.get('q') ?? '', Number(url.searchParams.get('max') ?? 5)),
+  /** Lain's voice (server/voice.ts): download it, then speak a reply in parts. */
+  'POST /lain/voice/download': async () => { void installVoice().catch(() => undefined); return voiceStatus(); },
+  'POST /lain/voice/say': async (b) => say(b),
   'GET /lain/plugins': async () => listPlugins(),
   'POST /lain/plugins': async (b) => savePlugin(b as never),
   'POST /lain/plugins/remove': async (b) => { await removePlugin(String(b.id)); return listPlugins(); },
@@ -88,7 +98,7 @@ const api = http.createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', `http://127.0.0.1:${API_PORT}`);
   const json = (code: number, value: unknown) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
   // No secret needed: the app reads this synchronously at start (model state only, nothing private).
-  if (url.pathname === '/lain/health') { const m = modelStatus(); return json(200, { ok: true, model: { name: m.name, state: m.state, download: m.download } }); }
+  if (url.pathname === '/lain/health') { const m = modelStatus(); return json(200, { ok: true, model: { name: m.name, state: m.state, download: m.download }, voice: voiceStatus() }); }
   if (req.headers.authorization !== `Bearer ${TOKEN}`) return json(401, { error: 'not allowed' });
   const route = routes[`${req.method} ${url.pathname}`];
   if (!route) return json(404, { error: 'no such route' });
@@ -115,14 +125,22 @@ async function main() {
   });
   await new Promise<void>((resolve) => api.listen(API_PORT, '127.0.0.1', resolve));
   log(`API on 127.0.0.1:${API_PORT} · relay on :${RELAY_PORT} (${lanAddresses().join(', ') || 'no LAN'}) · data ${DATA_DIR}`);
+  const link = startLink();
   void startPlugins();
   // The model loads in the background when it's downloaded, so the first message doesn't wait for it.
   if (modelStatus().state !== 'missing') void loadModel().catch((e) => log('model:', e.message));
+  // Her voice too (downloaded the first time, about 100 MB).
+  prepareVoice();
 
   const shutdown = async () => {
+    // Whatever hangs (a plugin, a socket that won't close), leave within 3 s: a server left running
+    // would keep the ports, the model in memory, and the next launch from starting.
+    setTimeout(() => process.exit(0), 3000);
     stopModel();
+    stopVoice();
     await stopPlugins();
     api.close();
+    await link.close().catch(() => undefined);
     await relay.close().catch(() => undefined);
     process.exit(0);
   };
@@ -135,4 +153,6 @@ async function main() {
   }
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+// LAIN_VOICE_WORKER=1: this process is lain-server's voice engine (server/voice.ts), nothing else.
+if (process.env.LAIN_VOICE_WORKER === '1') runVoiceWorker();
+else main().catch((e) => { console.error(e); process.exit(1); });

@@ -7,7 +7,8 @@
 // older than BREAKING_MAX_AGE_H hours and the same headline from a second source. The first
 // round only posts the few newest, so starting it never floods the Feed.
 // Pictures: the bot downloads the story's picture once and attaches it as post media (Lain's own
-// media host), so phones scrolling past never contact the news site.
+// media host), so phones scrolling past never contact the news site. It prefers the article's
+// share picture (og:image, usually 1000–2000 px) over the feed's, which is often a thumbnail.
 // Env (optional): BREAKING_FEEDS=bbc-world,npr,… BREAKING_EVERY_MIN=15 BREAKING_PER_ROUND=2
 //   BREAKING_MAX_AGE_H=6 BREAKING_PICTURES=off (link cards only) BREAKING_USERNAME=breaking BREAKING_PASSWORD=…
 // State (keys, what it has posted, its generated password) persists in tools/.breaking-state.json
@@ -16,7 +17,7 @@
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import type { LainDb, MediaRef } from '../src/db';
-import { NEWS_FEEDS, fetchFeed, type Headline, type NewsFeed, NEWS_USER_AGENT } from '../src/lib/news';
+import { NEWS_FEEDS, fetchFeed, fetchShareImage, type Headline, type NewsFeed, NEWS_USER_AGENT } from '../src/lib/news';
 import { connect, gradientPng, log, revokeStaleDevices } from './bot-kit';
 
 const args = new Set(process.argv.slice(2));
@@ -80,7 +81,10 @@ export function sniffImage(b: Uint8Array): { mime: string; width?: number; heigh
   return null;
 }
 
-async function picture(db: LainDb, url: string): Promise<MediaRef | undefined> {
+type Picture = { bytes: Uint8Array; mime: string; width?: number; height?: number; url: string };
+
+/** Downloads one picture; undefined when it fails or isn't a usable image. */
+async function download(url: string): Promise<Picture | undefined> {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), 10_000);
   try {
@@ -89,13 +93,38 @@ async function picture(db: LainDb, url: string): Promise<MediaRef | undefined> {
     const bytes = new Uint8Array(await res.arrayBuffer());
     if (bytes.length > 3 * 1024 * 1024 || bytes.length < 500) return undefined;
     const image = sniffImage(bytes);
-    if (!image) return undefined;
-    return await db.media.upload(bytes, { mime: image.mime, ...(image.width && image.height ? { width: image.width, height: image.height } : {}) });
+    return image ? { bytes, url, ...image } : undefined;
   } catch (error) {
     log(`  picture skipped (${(error as Error).message})`);
     return undefined;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/**
+ * The story's best picture: the article's share picture (usually 1000–2000 px, when the site lets
+ * us read the page) or the feed's (often a 140–400 px thumbnail), whichever is wider.
+ */
+async function bestPicture(h: Headline): Promise<Picture | undefined> {
+  const share = await fetchShareImage(h.url);
+  const [fromPage, fromFeed] = await Promise.all([
+    share ? download(share) : undefined,
+    h.image && h.image !== share ? download(h.image) : undefined,
+  ]);
+  if (!fromPage || !fromFeed) return fromPage ?? fromFeed;
+  // Some feeds (The Verge, WIRED) carry a bigger picture than the page's share card.
+  return (fromFeed.width ?? 0) > (fromPage.width ?? 0) ? fromFeed : fromPage;
+}
+
+async function picture(db: LainDb, h: Headline): Promise<MediaRef | undefined> {
+  const p = await bestPicture(h);
+  if (!p) return undefined;
+  try {
+    return await db.media.upload(p.bytes, { mime: p.mime, ...(p.width && p.height ? { width: p.width, height: p.height } : {}) });
+  } catch (error) {
+    log(`  picture not uploaded (${(error as Error).message})`);
+    return undefined;
   }
 }
 
@@ -166,10 +195,11 @@ async function round(db: LainDb | null, memory: Memory, first: boolean) {
   log(`round: ${total} headlines from ${lists.filter((l) => l.length).length}/${FEEDS.length} feeds, posting ${picked.length}`);
   for (const h of picked) {
     if (!db) {
-      log(`  [dry] ${h.source} · ${new Date(h.at).toISOString().slice(11, 16)} · ${h.title}${h.image ? ' [picture]' : ''}\n        ${h.url}`);
+      const p = PICTURES ? await bestPicture(h) : undefined;
+      log(`  [dry] ${h.source} · ${new Date(h.at).toISOString().slice(11, 16)} · ${h.title}${p ? ` [picture ${p.width ?? '?'}×${p.height ?? '?'} ${p.mime.slice(6)} ${(p.bytes.length / 1024) | 0} KB]` : ' [no picture]'}\n        ${h.url}${p ? `\n        ${p.url.slice(0, 140)}` : ''}`);
     } else {
       try {
-        const media = PICTURES && h.image ? await picture(db, h.image) : undefined;
+        const media = PICTURES ? await picture(db, h) : undefined;
         await db.social.createPost(postText(h), { link: { url: h.url, provider: 'link', title: h.title, author: h.source }, ...(media ? { media: [media] } : {}) });
         log(`  posted ${h.source}: ${h.title.slice(0, 80)}${media ? ' [picture]' : ''}`);
       } catch (error) {

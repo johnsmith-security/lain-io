@@ -1,7 +1,7 @@
 // The model on this computer (docs/PLAN-desktop.md §4): llama.cpp's llama-server running a GGUF
 // model, chosen by the machine's memory. Conversations are kept here, one per client (the desktop
 // app's Lain tab, each paired phone), since llama-server keeps none itself.
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,7 +22,18 @@ export type ModelInfo = {
 };
 
 const HF = 'https://huggingface.co';
+/**
+ * Our own fine-tune (Lain AI/lain-000-desktop): a private test build, not published yet, so it has
+ * no download URL. Listed (and preferred) only on machines where its GGUF was copied into MODELS_DIR.
+ */
+const LOCAL_ONLY: ModelInfo[] = [
+  {
+    id: 'lain-000-desktop', name: 'lain-000-desktop (test build)', file: 'lain-000-desktop-v2-Q4_K_M.gguf',
+    url: '', sizeGb: 16.0, minRamGb: 24,
+  },
+].filter((m) => fs.existsSync(path.join(MODELS_DIR, m.file)));
 export const CATALOG: ModelInfo[] = [
+  ...LOCAL_ONLY,
   {
     id: 'gemma-4-26b', name: 'Gemma 4 26B-A4B', file: 'gemma-4-26B_q4_0-it.gguf', mmproj: 'gemma-4-26B-it-mmproj.gguf',
     url: `${HF}/google/gemma-4-26B-A4B-it-qat-q4_0-gguf/resolve/main/gemma-4-26B_q4_0-it.gguf`,
@@ -98,7 +109,20 @@ export async function downloadModel(m: ModelInfo): Promise<void> {
 let backend: 'GPU' | 'CPU' = 'GPU';
 
 /** Starts llama-server with the model (if it isn't already running it). Falls back to the CPU. */
-export async function loadModel(wanted?: string): Promise<ReturnType<typeof modelStatus>> {
+let loading: { id: string; promise: Promise<ReturnType<typeof modelStatus>> } | null = null;
+export function loadModel(wanted?: string): Promise<ReturnType<typeof modelStatus>> {
+  // One load at a time: the server's startup load and the app's own request used to race, the
+  // second killing the first llama-server mid-load and then failing to get its port.
+  const id = chooseModel(wanted).id;
+  if (loading?.id === id) return loading.promise;
+  const promise = (loading?.promise.catch(() => undefined) ?? Promise.resolve()).then(() => loadModelNow(wanted));
+  const entry = { id, promise };
+  loading = entry;
+  void promise.catch(() => undefined).finally(() => { if (loading === entry) loading = null; });
+  return promise;
+}
+
+async function loadModelNow(wanted?: string): Promise<ReturnType<typeof modelStatus>> {
   try {
     return await startModel(wanted, process.env.LAIN_CPU_ONLY === '1' ? 'CPU' : 'GPU');
   } catch (e) {
@@ -112,7 +136,8 @@ export async function loadModel(wanted?: string): Promise<ReturnType<typeof mode
 async function startModel(wanted: string | undefined, on: 'GPU' | 'CPU'): Promise<ReturnType<typeof modelStatus>> {
   const m = chooseModel(wanted);
   if (current?.id === m.id && state === 'ready' && backend === on && await healthy()) return modelStatus();
-  stopModel();
+  await stopModelAndWait();
+  await stopLeftover();
   current = m;
   backend = on;
   if (!has(m)) { state = 'missing'; throw new Error(`${m.name} isn't downloaded yet`); }
@@ -127,6 +152,7 @@ async function startModel(wanted: string | undefined, on: 'GPU' | 'CPU'): Promis
   ];
   log(`starting llama-server (${on}):`, m.name);
   child = spawn(llamaBinary(), args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  if (child.pid) try { fs.writeFileSync(PID_FILE, String(child.pid)); } catch { /* best effort */ }
   let tail = '';
   child.stderr?.on("data", (d) => { tail = (tail + d.toString()).slice(-8000); });
   child.on('exit', (code) => {
@@ -149,8 +175,43 @@ async function startModel(wanted: string | undefined, on: 'GPU' | 'CPU'): Promis
   throw new Error('the model took too long to load');
 }
 
+/** Our llama-server's pid, so one left behind by a lain-server that was killed can be cleaned up. */
+const PID_FILE = path.join(MODELS_DIR, 'llama-server.pid');
+
+/**
+ * A llama-server from an earlier lain-server that didn't get to stop it (killed, crashed) still
+ * holds the port and answers health checks with whatever it had loaded: stop it first.
+ */
+async function stopLeftover() {
+  let pid = 0;
+  try { pid = Number(fs.readFileSync(PID_FILE, 'utf8')); } catch { return; }
+  fs.rmSync(PID_FILE, { force: true });
+  if (!pid || pid === child?.pid) return;
+  try {
+    // Only if it's really a llama-server (the pid may have been reused since).
+    const command = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' });
+    if (!/llama-server/.test(command)) return;
+    log(`stopping a leftover llama-server (${pid})`);
+    process.kill(pid, 'SIGTERM');
+    for (let i = 0; i < 50; i++) { await new Promise((r) => setTimeout(r, 100)); process.kill(pid, 0); }
+    process.kill(pid, 'SIGKILL');
+  } catch { /* gone (or ps unavailable) */ }
+}
+
+/** Stops llama-server and waits until it has exited (and freed its port); SIGKILL after 5 s. */
+async function stopModelAndWait() {
+  const old = child;
+  stopModel();
+  if (!old || old.exitCode !== null || old.signalCode !== null) return;
+  await new Promise<void>((resolve) => {
+    const force = setTimeout(() => { old.kill('SIGKILL'); }, 5000);
+    old.once('exit', () => { clearTimeout(force); resolve(); });
+  });
+}
+
 export function stopModel() {
   state = 'stopped';
+  if (child) fs.rmSync(PID_FILE, { force: true });
   child?.kill();
   child = null;
 }

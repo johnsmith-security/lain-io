@@ -20,6 +20,14 @@ function server() {
   const out = path.join(root, 'desktop/src-tauri/binaries', `lain-server-${triple}`);
   fs.mkdirSync(path.dirname(out), { recursive: true });
   run(`bun build server/index.ts --compile --minify --target=bun --outfile "${out}" --define '__LAIN_BUILD_ENV__=${JSON.stringify(env).replace(/'/g, "'\\''")}'`);
+  // Lain's voice engine (server/voice.ts): sherpa-onnx's addon and its libraries, kept together
+  // (the addon finds them beside itself). Bundled into the app's Resources/sherpa.
+  const platformArch = `${process.platform === 'win32' ? 'win' : process.platform}-${process.arch}`;
+  const from = path.join(root, 'node_modules', `sherpa-onnx-${platformArch}`);
+  const to = path.join(root, 'desktop/src-tauri/binaries/sherpa');
+  fs.rmSync(to, { recursive: true, force: true });
+  fs.mkdirSync(to, { recursive: true });
+  for (const f of fs.readdirSync(from)) if (/\.(node|dylib|so(\.\d+)*|dll)$/.test(f)) fs.copyFileSync(path.join(from, f), path.join(to, f));
 }
 
 const what = process.argv[2] ?? 'all';

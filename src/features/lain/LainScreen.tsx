@@ -3,9 +3,11 @@ import { themedStyles } from '../../theme/themedStyles';
 // only the conversation scrolls (inside the card, newest at the bottom).
 // While the keyboard is open it switches to a compact split view: transcript | avatar.
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useKeyboard } from '../../app/keyboard';
 import { useSettings } from '../../db/hooks';
+import { pickLainPhoto } from '../../db/nativeMedia';
+import { showError } from '../../lib/alerts';
 import { C } from '../../theme/colors';
 import { common } from '../../theme/common';
 import { isAtBottom, type ScrollHandle } from '../../ui/ScreenScroll';
@@ -30,10 +32,18 @@ export function LainScreen() {
   // The avatar takes about 40% of the tab (200–340), so she shows at a good size and the conversation
   // below still has room.
   const [stage, setStage] = useState(320);
-  const visualStyle = settings?.lainStyle ?? 'vaporwave';
-  const voiceEffect = settings?.lainVoice ?? 'wired';
-  // The voice runs natively; tell it which effect this account chose.
+  // Lain's look and voice are fixed (no longer a setting); older accounts may still have another value synced.
+  const visualStyle = 'vaporwave' as 'vaporwave' | 'wired';
+  const voiceEffect = 'wired';
+  // The voice runs natively; tell it which effect to use.
   useEffect(() => { lain.setVoiceEffect(voiceEffect); }, [lain.setVoiceEffect, voiceEffect]);
+  // Back from the split view (messages | avatar) to the full 3D view. On the phone closing the
+  // keyboard does this too; on desktop there's no keyboard to close, so this is the way back.
+  const leaveCompact = () => {
+    lain.composerRef.current?.blur();
+    Keyboard.dismiss();
+    keyboard.setVisible(false);
+  };
 
   return (
     <>
@@ -44,7 +54,12 @@ export function LainScreen() {
         <View style={compact ? styles.compactStage : undefined}>
           <LainLog hidden={!compact} />
           <View style={[styles.frame, compact && styles.compactFrame, visualStyle === 'wired' && styles.wiredFrame]}>
-            <View style={styles.meta}><Text style={styles.tag} accessibilityLabel="Lain is an AI character">AI CHARACTER · ON DEVICE</Text><Text style={styles.stageStatus}>● {stageLabel(lain.status)}</Text></View>
+            <View style={styles.meta}>
+              {compact
+                ? <Pressable onPress={leaveCompact} style={styles.back} accessibilityRole="button" accessibilityLabel="Back to Lain's full view" hitSlop={10}><Text style={styles.backText}>‹ BACK</Text></Pressable>
+                : <Text style={styles.tag} accessibilityLabel="Lain is an AI character">AI CHARACTER · ON DEVICE</Text>}
+              <Text style={styles.stageStatus}>● {stageLabel(lain.status)}</Text>
+            </View>
             {hasNativeAvatar && settings?.lainRenderer !== 'three'
               ? <NativeAvatar fill={compact} stageHeight={stage} />
               : <AvatarScene animationState={lain.status} fill={compact} stageHeight={stage} visualStyle={visualStyle} mouth={lain.mouth} />}
@@ -164,8 +179,10 @@ function Bubbles() {
       {messages.slice(-SHOWN).map((message) => (
         <View key={message.id} style={[styles.bubble, message.role === 'you' ? styles.bubbleYou : styles.bubbleLain]}>
           <Text style={styles.bubbleRole}>{message.role === 'you' ? 'YOU' : 'LAIN'}</Text>
+          {message.photo ? <Image source={{ uri: message.photo }} style={styles.bubblePhoto} resizeMode="cover" accessibilityLabel="Your photo" /> : null}
           {firstExternalMediaUrl(message.text) ? <View style={styles.linkMedia}><ExternalMedia url={firstExternalMediaUrl(message.text)!} /></View> : null}
-          <Text style={styles.bubbleText}>{message.text}</Text>
+          {/* "[photo]" stands in for the photo where it isn't shown (your other devices). */}
+          {(message.photo ? message.text.replace(/^\[photo\]\s*/, '') : message.text) ? <Text style={styles.bubbleText}>{message.photo ? message.text.replace(/^\[photo\]\s*/, '') : message.text}</Text> : null}
         </View>
       ))}
     </ScrollView>
@@ -174,15 +191,35 @@ function Bubbles() {
 
 function LainComposer({ compact }: { compact: boolean }) {
   const lain = useLain();
+  // A photo to show her with the next message (only when her model can see).
+  const [photo, setPhoto] = useState<string | undefined>();
+  const attach = () => { pickLainPhoto().then((uri) => { if (uri) setPhoto(uri); }).catch(showError('Photo', 'Could not open that photo.')); };
+  const submit = () => {
+    if (!lain.draft.trim() && !photo) return;
+    void lain.send(lain.draft, true, false, photo);
+    setPhoto(undefined);
+  };
   const locked = ['missing', 'downloaded', 'downloading', 'loading'].includes(lain.status);
   const placeholder = !lain.available ? 'Android development build required'
     : lain.status === 'ready' ? 'Message Lain…'
     : ['thinking', 'processing', 'speaking'].includes(lain.status) ? 'Lain is responding…'
     : `Download ${lain.model.name} to start chatting`;
   return (
-    <View style={[common.composerDock, compact && styles.compactDock]}>
-      <TextInput ref={lain.composerRef} value={lain.draft} onChangeText={lain.setDraft} placeholder={placeholder} placeholderTextColor={C.muted} multiline blurOnSubmit={false} style={[common.dockInput, { maxHeight: 92 }]} editable={lain.available && !locked} onSubmitEditing={() => void lain.send(lain.draft, true)} />
-      <SendButton onPress={() => void lain.send(lain.draft, true)} disabled={!lain.draft.trim() || lain.status !== 'ready'} />
+    <View>
+      {photo ? (
+        <View style={styles.attached}>
+          <Image source={{ uri: photo }} style={styles.attachedPhoto} resizeMode="cover" />
+          <Text style={styles.attachedText}>Lain will see this photo</Text>
+          <Pressable onPress={() => setPhoto(undefined)} hitSlop={10} accessibilityRole="button" accessibilityLabel="Remove the photo"><Text style={styles.attachedRemove}>✕</Text></Pressable>
+        </View>
+      ) : null}
+      <View style={[common.composerDock, compact && styles.compactDock]}>
+        {lain.canSeePhotos ? (
+          <Pressable onPress={attach} style={styles.photoButton} accessibilityRole="button" accessibilityLabel="Show Lain a photo"><Text style={styles.photoButtonText}>▣</Text></Pressable>
+        ) : null}
+        <TextInput ref={lain.composerRef} value={lain.draft} onChangeText={lain.setDraft} placeholder={photo ? 'Ask her about it… (optional)' : placeholder} placeholderTextColor={C.muted} multiline blurOnSubmit={false} style={[common.dockInput, { maxHeight: 92 }]} editable={lain.available && !locked} onSubmitEditing={submit} />
+        <SendButton onPress={submit} disabled={(!lain.draft.trim() && !photo) || lain.status !== 'ready'} />
+      </View>
     </View>
   );
 }
@@ -195,8 +232,10 @@ const styles = themedStyles(() => StyleSheet.create({
   frame: { marginBottom: 13, borderRadius: 18, overflow: 'hidden', backgroundColor: C.panelDeep, borderWidth: 1, borderColor: C.lineStrong, shadowColor: C.violet, shadowOpacity: 0.2, shadowRadius: 16 },
   compactFrame: { flex: 1, width: 0, height: '100%', maxHeight: '100%', minHeight: 0, marginBottom: 0, borderRadius: 0, borderWidth: 0 },
   wiredFrame: { backgroundColor: C.panelDeep, borderColor: C.lineStrong },
-  meta: { position: 'absolute', zIndex: 2, left: 14, right: 14, top: 14, flexDirection: 'row', justifyContent: 'space-between' },
+  meta: { position: 'absolute', zIndex: 2, left: 14, right: 14, top: 14, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   tag: { color: C.cyan, fontSize: 8, letterSpacing: 1.4, fontWeight: '700' },
+  back: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, borderWidth: 1, borderColor: C.lineStrong, backgroundColor: C.panel },
+  backText: { color: C.cyan, fontSize: 9, letterSpacing: 1.2, fontWeight: '800' },
   stageStatus: { color: C.green, fontSize: 8, fontWeight: '700' },
   caption: { position: 'absolute', zIndex: 2, bottom: 12, left: 14, right: 14, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
   name: { color: '#fff', fontSize: 20, fontWeight: '700', textShadowColor: C.pink, textShadowRadius: 12 },
@@ -232,6 +271,13 @@ const styles = themedStyles(() => StyleSheet.create({
   bubbleLain: { alignSelf: 'flex-start', backgroundColor: C.panelDeep, borderWidth: 1, borderColor: C.lineStrong },
   bubbleRole: { color: C.cyan, fontSize: 7, letterSpacing: 1.2, fontWeight: '800', marginBottom: 5 },
   bubbleText: { color: C.ink, fontSize: 11, lineHeight: 17 },
+  bubblePhoto: { width: 180, height: 135, borderRadius: 8, marginBottom: 6, backgroundColor: C.panelDeep },
+  attached: { flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 12, marginTop: 6, padding: 6, borderRadius: 12, backgroundColor: C.panel, borderWidth: 1, borderColor: C.lineStrong },
+  attachedPhoto: { width: 44, height: 44, borderRadius: 8 },
+  attachedText: { flex: 1, color: C.muted, fontSize: 10 },
+  attachedRemove: { color: C.muted, fontSize: 14, paddingHorizontal: 6 },
+  photoButton: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: C.lineStrong, backgroundColor: C.panelRaised, marginRight: 6, alignSelf: 'center' },
+  photoButtonText: { color: C.cyan, fontSize: 16, fontWeight: '700' },
   linkMedia: { width: '100%', marginTop: 8, borderRadius: 8, overflow: 'hidden' },
   error: { color: C.danger, fontSize: 9, lineHeight: 14, marginTop: 9 },
   compactDock: { marginHorizontal: 8, marginTop: 6, marginBottom: 6, padding: 6 },

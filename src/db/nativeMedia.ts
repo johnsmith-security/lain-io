@@ -10,7 +10,7 @@
 // at 720p; on Android the original file is sent, and its container can still
 // hold a location tag. Stripping that needs a video transcoder (not yet).
 
-import { File, Paths } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import * as VideoThumbnails from 'expo-video-thumbnails';
@@ -155,4 +155,29 @@ export async function openPrivateMedia(db: LainDb, ref: PrivateMediaRef): Promis
   if (file.exists) return file.uri;
   file.write(await db.media.downloadPrivate(ref));
   return file.uri;
+}
+
+/** Longest edge of a photo shown to Lain: enough for the model's vision encoder, quick to read. */
+const LAIN_PHOTO_EDGE = 896;
+
+/**
+ * Pick one photo to show Lain. It is re-encoded as JPEG (EXIF and location dropped, longest edge
+ * ≤ 896 px) and kept in the app's documents (lain-photos/), so the chat can show it later on this
+ * phone. Returns its file:// URI, or null when cancelled. Nothing is uploaded: the model is on the phone.
+ */
+export async function pickLainPhoto(): Promise<string | null> {
+  await ensureLibraryAccess();
+  const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1, exif: false });
+  if (result.canceled || !result.assets[0]) return null;
+  const asset = result.assets[0];
+  let context = ImageManipulator.manipulate(asset.uri);
+  if (Math.max(asset.width, asset.height) > LAIN_PHOTO_EDGE) {
+    context = asset.width >= asset.height ? context.resize({ width: LAIN_PHOTO_EDGE }) : context.resize({ height: LAIN_PHOTO_EDGE });
+  }
+  const saved = await (await context.renderAsync()).saveAsync({ format: SaveFormat.JPEG, compress: 0.85 });
+  const folder = new Directory(Paths.document, 'lain-photos');
+  if (!folder.exists) folder.create({ intermediates: true, idempotent: true });
+  const kept = new File(folder, `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.jpg`);
+  new File(saved.uri).move(kept);
+  return kept.uri;
 }

@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DEFAULT_LINK_RELAY } from '../src/lib/link';
 
 /** The local API (this computer only). */
 export const API_PORT = 52460;
@@ -37,6 +38,8 @@ export const NETWORK = {
   moderationPub: env('EXPO_PUBLIC_LAIN_MODERATION_PUB'),
   moderationUrl: env('EXPO_PUBLIC_LAIN_MODERATION_URL'),
   archivistPub: env('EXPO_PUBLIC_LAIN_ARCHIVIST_PUB'),
+  /** Phones reach this computer from anywhere through this relay (server/link.ts). '' turns it off. */
+  linkRelay: process.env.LAIN_LINK_RELAY ?? (baked.EXPO_PUBLIC_LAIN_LINK_RELAY || fileEnv.EXPO_PUBLIC_LAIN_LINK_RELAY || DEFAULT_LINK_RELAY),
 };
 
 /** Also written to <data>/lain-server.log (kept under 2 MB), since the app's output isn't visible. */

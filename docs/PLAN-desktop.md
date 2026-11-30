@@ -12,10 +12,20 @@ What works:
   - Gemma 4 26B-A4B through llama.cpp, with a CPU fallback;
   - web search and the MCP plugin host with per-tool permissions;
   - Settings → This computer / Plugins.
+- **Phones use the desktop's model at home** (phase 4, first part, 2026-11-23):
+  - No QR code. The desktop writes its LAN addresses to the account (`~pub/private/desktops/<id>`, encrypted), and phones signed in to the same account find it.
+  - The link key comes from the account's keys (`src/db/linkKey.ts`). Each connection gets a fresh session key; frames are AES-GCM, numbered and tagged with the sender (`src/lib/link.ts`).
+  - lain-server `server/link.ts` listens on `:52464/link` and serves `reset` and `generate` (streamed), with one conversation per phone. Signing out on the desktop disconnects phones. *Settings → Your phones* turns serving on or off and blocks or forgets phones.
+  - On the phone, `src/features/lain/desktopLink.ts` connects. *Settings → Where Lain thinks* offers Automatic, My computer or This phone. With Automatic, a lost link finishes the turn on the phone's model (`brain.ts`).
+  - Android release builds now allow plain `ws://` (`usesCleartextTraffic`), since the link and your relay are on the LAN.
 
 Not yet:
-- **Voice:** uses macOS speech, not Kokoro. Listening only works where the webview has speech recognition.
-- **Phones:** pairing and using the desktop's model (§6).
+- **Voice:** the phone's voice (Kokoro af_bella +2 semitones, Wired FX), made by lain-server in a child process (`server/voice.ts`) and played by the window with lip sync. Listening only works where the webview has speech recognition.
+- **Phones, still to do:**
+  - Away from home (WebRTC or the relay mailbox).
+  - Desktop plugin tools on the phone (`tools.for`/`tools.call`).
+  - `speakStream`: replies from the computer are spoken once they're complete, not sentence by sentence.
+  - mDNS discovery (the address comes from the account instead).
 - **Distribution:** desktop notifications, the DMG, signing, Windows and Linux.
 
 How to work on it:

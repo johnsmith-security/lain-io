@@ -1,18 +1,19 @@
-// On-device Lain: Gemma 4 E2B through the native lain-ai module (download, load,
+// On-device Lain: lain-000 (Gemma 4 E2B fine-tuned as Lain) through the native lain-ai module (download, load,
 // generate, speech in/out). Lives above the screens so the loaded model and the
 // conversation survive switching tabs. The conversation is saved in the signed-in
 // user's Gun graph (encrypted, ~pub/lain/chats/main, persisted on the device with
 // radisk), so it survives restarts.
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { Alert, AppState, Linking, PermissionsAndroid, Platform, TextInput } from 'react-native';
+import { AppState, Linking, PermissionsAndroid, Platform, TextInput } from 'react-native';
 
 type TextInputHandle = ComponentRef<typeof TextInput>;
-import { LAIN_VOICE_URL, LainAi, isInstalled, resolveModel, type LainModel, type VoiceEffect } from '../../../modules/lain-ai/src';
+import { LAIN_VOICE_URL, LainAi, RETIRED_MODEL_FILES, isInstalled, resolveModel, type LainModel, type VoiceEffect } from '../../../modules/lain-ai/src';
 import { useKeyboard } from '../../app/keyboard';
 import { useNavigation } from '../../app/navigation';
 import { getDb, newId, type Settings } from '../../db/native';
 import { useLainChat, useLainReminders, useSession, useSettings } from '../../db/hooks';
 import { errorMessage } from '../../lib/alerts';
+import { toast } from '../../ui/Popup';
 import type { Pending } from './assistant/agent';
 import { REMINDER_KEEP_MS, syncBrief, syncReminders } from './assistant/notices';
 import type { ToolEnv } from './assistant/tools';
@@ -20,16 +21,23 @@ import { brain, CHAT_ID, converse, systemPromptFor } from './brain';
 import { THEMES, isThemeId } from '../../theme/themes';
 import { useModels } from './modelCatalog';
 import { MouthTrack } from './mouth';
+import { startDesktopLink } from '../../desktop/link';
+import { desktopLink, useDesktopLink } from './desktopLink';
 
 export type LainStatus = 'missing' | 'downloaded' | 'downloading' | 'loading' | 'ready' | 'thinking' | 'listening' | 'processing' | 'speaking' | 'error';
 /** Lain's own neural voice: not downloaded yet, downloading, or installed. */
 export type VoiceStatus = 'missing' | 'downloading' | 'ready';
-export type LainMessage = { id: string; role: 'you' | 'lain'; text: string };
+/** `photo`: a photo you showed her (a local file on this phone; other devices only see the text). */
+export type LainMessage = { id: string; role: 'you' | 'lain'; text: string; photo?: string };
+
+/** Which photo goes with which chat message, on this phone (the synced chat holds text only). */
+const PHOTOS = 'lain-photos';
+const photoOf = (id: string): string | undefined => { try { return getDb().ctx.platform.kv.get(PHOTOS, id) ?? undefined; } catch { return undefined; } };
 
 type LainState = {
   /** False in Expo Go / without the native module. */
   available: boolean;
-  /** The model chosen in Settings (falls back to stock Gemma until the fine-tune is published). */
+  /** Her model (lain-000). */
   model: LainModel;
   status: LainStatus;
   messages: LainMessage[];
@@ -39,7 +47,9 @@ type LainState = {
   draft: string;
   setDraft: (text: string) => void;
   composerRef: React.RefObject<TextInputHandle | null>;
-  send: (text: string, keepKeyboard?: boolean) => Promise<void>;
+  send: (text: string, keepKeyboard?: boolean, spoken?: boolean, photo?: string) => Promise<void>;
+  /** The loaded model can be shown photos (a vision export of lain-000). */
+  canSeePhotos: boolean;
   /** "What did I miss?": Lain summarizes the Wired's new posts since you last asked. */
   catchUp: () => Promise<void>;
   /** Today's calendar and reminders, then the Wired. */
@@ -76,21 +86,30 @@ export function LainProvider({ children }: { children: React.ReactNode }) {
   // Tools read settings at call time; before they load, defaults apply (memory on).
   const settingsRef = useRef<Settings>((settings ?? {}) as Settings);
   settingsRef.current = (settings ?? {}) as Settings;
+  // Your computer's model (Lain I/O Desktop, docs/PLAN-desktop.md §6). On the desktop build this
+  // announces the computer to your phones; on a phone it connects to it when Settings allow.
+  useEffect(() => startDesktopLink(Boolean(session)), [session?.pub]);
+  const engine = settings?.lainEngine ?? 'auto';
+  useEffect(() => { desktopLink.configure(Boolean(session) && engine !== 'phone'); }, [session?.pub, engine]);
+  const link = useDesktopLink();
+  /** Lain can answer through the computer, even without the phone's model. */
+  const remoteReady = link.state === 'connected' && engine !== 'phone';
   const saved = useLainChat(session ? CHAT_ID : null);
   // Messages not yet seen back from Gun (just sent, or signed out). Dropped once saved.
   const [local, setLocal] = useState<Array<LainMessage & { at: number }>>([]);
   useEffect(() => { setLocal([]); }, [session?.pub]);
   const messages = useMemo<LainMessage[]>(() => {
     const ids = new Set(saved.map((m) => m.id));
-    return [...saved, ...local.filter((m) => !ids.has(m.id))].sort((a, b) => a.at - b.at).map(({ id, role, text }) => ({ id, role, text }));
+    return [...saved, ...local.filter((m) => !ids.has(m.id))].sort((a, b) => a.at - b.at).map(({ id, role, text }) => ({ id, role, text, photo: role === 'you' ? photoOf(id) : undefined }));
   }, [saved, local]);
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
-  const remember = useCallback((role: LainMessage['role'], text: string) => {
-    const message = { id: newId(), role, text, at: Date.now() };
+  const remember = useCallback((role: LainMessage['role'], text: string, photo?: string) => {
+    const message = { id: newId(), role, text, at: Date.now(), photo };
     setLocal((current) => [...current, message]);
     try {
       const db = getDb();
+      if (photo) db.ctx.platform.kv.set(PHOTOS, message.id, photo);
       if (db.session) db.lain.addChatMessage(CHAT_ID, role, text, { id: message.id, at: message.at }).catch((failure) => console.warn('[Lain AI] could not save message', failure));
     } catch { /* database not ready: keep it in memory */ }
   }, []);
@@ -127,20 +146,22 @@ export function LainProvider({ children }: { children: React.ReactNode }) {
     LainAi?.setInterruptible?.(on);
   }, []);
 
-  const send = useCallback(async (text: string, keepKeyboard = false, spoken = false) => {
-    const prompt = text.trim();
+  const send = useCallback(async (text: string, keepKeyboard = false, spoken = false, photo?: string) => {
+    const typed = text.trim();
+    // A photo on its own still gets an answer; the synced chat says "[photo]" where it isn't shown.
+    const prompt = typed || (photo ? 'What do you see in this photo?' : '');
     if (!prompt || !LainAi || !['ready', 'listening', 'processing'].includes(statusRef.current)) return;
     if (keepKeyboard) {
       keyboard.setVisible(true);
       requestAnimationFrame(() => composerRef.current?.focus());
     }
     setVoiceMode(spoken);
-    remember('you', prompt);
+    remember('you', photo ? (typed ? `[photo] ${typed}` : '[photo]') : prompt, photo);
     setDraft('');
     setError('');
     setStatus('thinking');
     try {
-      const turn = await converse(prompt, { env: toolEnv(), systemPrompt });
+      const turn = await converse(prompt, { env: toolEnv(), systemPrompt, images: photo ? [photo] : undefined });
       remember('lain', turn.answer);
       // Streamed replies were spoken while they were written; the voice reports its own state.
       if (!turn.spoken) {
@@ -225,16 +246,22 @@ export function LainProvider({ children }: { children: React.ReactNode }) {
         // A new published version replaces the old file: free the space (about 2.6 GB each).
         for (let v = 1; v < (chosen.version ?? 1); v++) void LainAi.deleteModel?.(`${chosen.id}-v${v}.litertlm`).catch(() => undefined);
       }
+      // The stock Gemma file from before lain-000 was the only model: free its 2.6 GB.
+      for (const file of RETIRED_MODEL_FILES) void LainAi.deleteModel?.(file).catch(() => undefined);
       setStatus('loading');
+      if (!quiet) toast.show({ id: 'lain-model', busy: true, title: `Waking ${chosen.name}…`, detail: 'Loading the model into memory. The first time takes up to a minute.' });
       const system = systemPrompt();
+      const started = Date.now();
       const loaded = await LainAi.loadModel(stored.path, system.prompt);
       brain.promptKey = system.key;
       setStatus('ready');
-      if (!quiet) Alert.alert('Lain is connected', `${chosen.name} is ready on the ${loaded.backend}. You can chat offline.`);
+      if (!quiet) toast.show({ id: 'lain-model', tone: 'success', title: 'Lain is connected', detail: `${chosen.name} on the ${String(loaded.backend).toUpperCase()} in ${((Date.now() - started) / 1000).toFixed(1)} s · works offline` });
     } catch (failure) {
       console.error('[Lain AI] Model download or initialization failed', failure);
-      setError(errorMessage(failure, 'The model could not be prepared.').slice(0, 180));
+      const message = errorMessage(failure, 'The model could not be prepared.').slice(0, 180);
+      setError(message);
       setStatus('error');
+      if (!quiet) toast.show({ id: 'lain-model', tone: 'error', title: 'Lain couldn’t wake up', detail: message });
     } finally {
       preparing.current = false;
     }
@@ -243,19 +270,22 @@ export function LainProvider({ children }: { children: React.ReactNode }) {
   // Once the user has loaded Lain, keep her loaded: reuse an engine that is already in
   // memory, otherwise load it again quietly whenever the app opens.
   // Switching model in Settings swaps the engine (the chat history is kept).
+  // With the computer connected, she's ready without the phone's model (it still loads, as the fallback).
   useEffect(() => {
     if (!LainAi) return;
+    // Never interrupt a turn or her voice (the link can come and go mid-reply).
+    const settle = (next: LainStatus) => { if (!ACTIVE_STATUSES.includes(statusRef.current) && statusRef.current !== 'loading' && statusRef.current !== 'downloading') setStatus(next); };
     const stored = LainAi.getModelStatus(model.file);
     if (!stored.downloaded) {
       if (stored.loadedPath) void LainAi.unloadModel();
-      setStatus('missing');
+      settle(remoteReady ? 'ready' : 'missing');
       return;
     }
     // Already in memory (the JS reloaded): its prompt is unknown, so the first message refreshes it.
-    if (stored.loaded) { brain.promptKey = brain.promptKey || 'unknown'; setStatus('ready'); }
-    else if (stored.autoLoad || stored.loadedPath) void prepare({ quiet: true });
-    else setStatus('downloaded');
-  }, [prepare, setStatus, model.file]);
+    if (stored.loaded) { brain.promptKey = brain.promptKey || 'unknown'; settle('ready'); }
+    else if (stored.autoLoad || stored.loadedPath) { if (remoteReady) settle('ready'); void prepare({ quiet: true }); }
+    else settle(remoteReady ? 'ready' : 'downloaded');
+  }, [prepare, setStatus, model.file, remoteReady]);
 
   const toggleListening = useCallback(async () => {
     if (!LainAi) return;
@@ -357,16 +387,19 @@ export function LainProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => { LainAi?.setBasePrompt?.(model.systemPrompt); }, [model.systemPrompt]);
   const appTheme = settings?.appTheme;
   const themeId = isThemeId(appTheme) ? appTheme : 'wired';
-  const lainStyle = settings?.lainStyle ?? 'vaporwave';
+  const lainStyle = 'vaporwave';
   useEffect(() => {
     const p = THEMES[themeId].palette;
     LainAi?.setAvatarLook?.({ clear: p.panelDeep, pink: p.pink, cyan: p.cyan, line: p.line, lineStrong: p.lineStrong, ink: p.ink, muted: p.muted, panel: p.panel, style: lainStyle });
   }, [themeId, lainStyle]);
 
+  // Asked again whenever the model (re)loads: a text-only file can't be shown photos.
+  const canSeePhotos = useMemo(() => { try { return status === 'ready' && Boolean(LainAi?.canSeePhotos?.()); } catch { return false; } }, [status]);
+
   const value = useMemo<LainState>(() => ({
-    available: Boolean(LainAi), model, status, messages, error, progress, draft, setDraft, composerRef, send, catchUp, brief, pending, answerPending, prepare, toggleListening,
+    available: Boolean(LainAi), model, status, messages, error, progress, draft, setDraft, composerRef, send, catchUp, brief, pending, answerPending, prepare, toggleListening, canSeePhotos,
     voice, voiceProgress, downloadVoice, setVoiceEffect, mouth,
-  }), [model, status, messages, error, progress, draft, send, catchUp, brief, pending, answerPending, prepare, toggleListening, voice, voiceProgress, downloadVoice, setVoiceEffect, mouth]);
+  }), [model, status, messages, error, progress, draft, send, catchUp, brief, pending, answerPending, prepare, toggleListening, canSeePhotos, voice, voiceProgress, downloadVoice, setVoiceEffect, mouth]);
   return <LainContext.Provider value={value}>{children}</LainContext.Provider>;
 }
 

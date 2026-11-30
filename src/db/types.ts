@@ -111,6 +111,11 @@ export type Settings = {
   lainRenderer?: 'native' | 'three';
   /** Lain's news sources (ids from src/lib/news.ts NEWS_FEEDS); empty or missing: the defaults. */
   newsFeeds?: string[];
+  /**
+   * Phone: which model Lain uses. 'auto' (default): your computer's (Lain I/O Desktop) when it's
+   * reachable, else the phone's. 'desktop': only the computer's. 'phone': only the phone's.
+   */
+  lainEngine?: 'auto' | 'phone' | 'desktop';
   /** Daily morning brief notification at this local time ('07:30'), or '' for off. */
   morningBrief?: string;
   updatedAt: number;

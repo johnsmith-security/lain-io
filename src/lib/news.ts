@@ -87,22 +87,36 @@ function linkOf(item: string): string {
   return alt ? attr(alt, 'href') ?? '' : '';
 }
 
+/** Feeds that only list small thumbnails but serve bigger sizes at a predictable URL. */
+function largerImage(url: string): string {
+  // BBC: …/ace/standard/240/… and …/images/ic/240x135/… come in 976px too; the share picture
+  // (…/ace/branded_news/1200/…) has a BBC NEWS badge, the same picture without it is …/standard/1200/.
+  return url
+    .replace(/^(https:\/\/ichef\.bbci\.co\.uk\/ace\/)branded_news\/(\d+)\//, '$1standard/$2/')
+    // Only ever up: a 1200 px share picture stays 1200.
+    .replace(/^(https:\/\/ichef\.bbci\.co\.uk\/ace\/(?:standard|ws)\/)(\d+)\//, (whole, head: string, size: string) => (Number(size) < 976 ? `${head}976/` : whole))
+    .replace(/^(https:\/\/ichef\.bbci\.co\.uk\/images\/ic\/)(\d+)x\d+\//, (whole, head: string, w: string) => (Number(w) < 976 ? `${head}976x549/` : whole));
+}
+
 function imageOf(item: string): string | undefined {
-  const candidates: string[] = [];
+  // Feeds often list several sizes (The Guardian: 140 then 460); take the widest.
+  const candidates: { url: string; width: number }[] = [];
+  const add = (url: string | null, width?: string | null) => { if (url) candidates.push({ url, width: Number(width) || 0 }); };
   for (const el of item.match(/<media:(thumbnail|content)\b[^>]*>/gi) ?? []) {
     const type = attr(el, 'type'); const medium = attr(el, 'medium');
-    if (/thumbnail/i.test(el) || medium === 'image' || type?.startsWith('image/') || (!type && !medium)) {
-      const url = attr(el, 'url'); if (url) candidates.push(url);
-    }
+    if (/thumbnail/i.test(el) || medium === 'image' || type?.startsWith('image/') || (!type && !medium)) add(attr(el, 'url'), attr(el, 'width'));
   }
   for (const el of item.match(/<enclosure\b[^>]*>/gi) ?? []) {
-    if (attr(el, 'type')?.startsWith('image/')) { const url = attr(el, 'url'); if (url) candidates.push(url); }
+    if (attr(el, 'type')?.startsWith('image/')) add(attr(el, 'url'));
   }
   // Last resort: the first picture in the summary's HTML.
   const html = decodeEntities((tag(item, 'description') ?? tag(item, 'content:encoded') ?? tag(item, 'content') ?? tag(item, 'summary') ?? '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1'));
   const img = /<img\b[^>]*\ssrc\s*=\s*"([^"]+)"/i.exec(html);
-  if (img) candidates.push(img[1]);
-  return candidates.find((u) => /^https:\/\//.test(u) && u.length <= 500);
+  if (img) add(img[1]);
+  const usable = candidates.filter((c) => /^https:\/\//.test(c.url) && c.url.length <= 500);
+  // Stable sort: equal (or unknown) widths keep feed order.
+  usable.sort((a, b) => b.width - a.width);
+  return usable[0] ? largerImage(usable[0].url) : undefined;
 }
 
 function dateOf(item: string): number {
@@ -149,6 +163,38 @@ export async function fetchFeed(feed: NewsFeed, options: { fetch?: Fetch; timeou
   } catch (error) {
     if ((error as Error)?.name === 'AbortError') throw new Error(`${feed.name} didn't answer`);
     throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * The article page's share picture (og:image, else twitter:image): what sites show in link
+ * previews, usually 1000–2000 px wide where feeds list thumbnails. Skips pictures with a logo
+ * stamped on them (The Guardian's "overlay" share cards).
+ */
+export function shareImageOf(html: string): string | undefined {
+  const head = html.slice(0, 400_000);
+  for (const name of ['og:image', 'og:image:url', 'og:image:secure_url', 'twitter:image', 'twitter:image:src']) {
+    for (const tag of head.match(/<meta\b[^>]*>/gi) ?? []) {
+      if ((attr(tag, 'property') ?? attr(tag, 'name'))?.toLowerCase() !== name) continue;
+      const url = attr(tag, 'content')?.trim();
+      if (url && /^https:\/\//.test(url) && url.length <= 1000 && !/[?&]overlay-/i.test(url) && !/\.svg(\?|$)/i.test(url)) return largerImage(url);
+    }
+  }
+  return undefined;
+}
+
+/** Fetches a story's page and returns its share picture, or undefined (blocked, slow, none). */
+export async function fetchShareImage(articleUrl: string, options: { fetch?: Fetch; timeoutMs?: number } = {}): Promise<string | undefined> {
+  const doFetch: Fetch = options.fetch ?? ((url, init) => fetch(url, init));
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), options.timeoutMs ?? 8000);
+  try {
+    const res = await doFetch(articleUrl, { headers: { 'User-Agent': NEWS_USER_AGENT, Accept: 'text/html' }, signal: abort.signal });
+    return res.ok ? shareImageOf(await res.text()) : undefined;
+  } catch {
+    return undefined;
   } finally {
     clearTimeout(timer);
   }

@@ -141,8 +141,9 @@ class LainAiModule : Module() {
     AsyncFunction("generate") Coroutine { prompt: String -> LainCore.generate(prompt) }
 
     /** Like generate; with `speak`, plain-talk replies are spoken sentence by sentence as they're written. */
-    AsyncFunction("generateStream") Coroutine { prompt: String, speak: Boolean ->
-      val result = LainCore.generateStream(prompt, speak)
+    // images: local photo paths (file:// or absolute) to show her with this message (a vision export only).
+    AsyncFunction("generateStream") Coroutine { prompt: String, speak: Boolean, images: List<String>? ->
+      val result = LainCore.generateStream(prompt, speak, images.orEmpty())
       mapOf("text" to result.text, "spoken" to result.spoken)
     }
 
@@ -255,6 +256,8 @@ class LainAiModule : Module() {
 
     /** The app's status (LainProvider), so the overlay and widget show the same Lain. */
     Function("setAppActivity") { status: String -> LainCore.setAppActivity(status); true }
+    /** True when the loaded model can be shown photos. */
+    Function("canSeePhotos") { LainCore.visionLoaded }
 
     /** The chosen model's persona, for requests made while the app isn't running. */
     Function("setBasePrompt") { prompt: String -> LainCore.basePrompt = prompt; true }

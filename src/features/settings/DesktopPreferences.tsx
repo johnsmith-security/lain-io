@@ -17,17 +17,30 @@ type Plugin = { id: string; name: string; enabled: boolean; command?: string; ar
 type Status = {
   model: { id: string; name: string; state: string; error: string; backend?: string; download: { got: number; total: number } | null; ramGb: number; catalog: Array<{ id: string; name: string; sizeGb: number; downloaded: boolean; fits: boolean }> };
   relay: { port: number; peers: string[]; addresses: string[] };
+  link?: Link;
 };
+type Link = { name: string; enabled: boolean; ready: boolean; relay?: { enabled: boolean; available: boolean; state: string; host: string }; devices: Array<{ id: string; name: string; lastSeen: number; blocked?: boolean; connected: boolean; via?: string }> };
 type Desktop = {
   desktop?: boolean;
   desktopStatus: () => Promise<Status>;
   downloadDesktopModel: (id?: string) => Promise<unknown>;
+  setLink: (o: { enabled?: boolean; relay?: boolean; device?: string; blocked?: boolean; forget?: boolean }) => Promise<unknown>;
   plugins: () => Promise<Plugin[]>;
   savePlugin: (p: Partial<Plugin>) => Promise<Plugin>;
   removePlugin: (id: string) => Promise<Plugin[]>;
 };
 const desktop = LainAi as unknown as Desktop | null;
 export const isDesktop = Boolean(desktop?.desktop);
+
+const RELAY_LABEL: Record<string, string> = { connected: 'ON', connecting: 'CONNECTING…', error: 'NO CONNECTION', off: 'OFF' };
+
+function ago(at: number): string {
+  const m = Math.round((Date.now() - at) / 60_000);
+  if (m < 1) return 'JUST NOW';
+  if (m < 60) return `${m} MIN AGO`;
+  const h = Math.round(m / 60);
+  return h < 48 ? `${h} H AGO` : `${Math.round(h / 24)} DAYS AGO`;
+}
 
 const NEXT: Record<Permission, Permission> = { ask: 'allow', allow: 'off', off: 'ask' };
 const PERMISSION_LABEL: Record<Permission, string> = { ask: 'ASKS FIRST', allow: 'ALLOWED', off: 'OFF' };
@@ -96,6 +109,39 @@ export function DesktopChoice() {
           </Text>
         ) : null}
         <SettingLink label="Web search" value="DUCKDUCKGO" />
+      </SettingGroup>
+
+      <Eyebrow>YOUR PHONES</Eyebrow>
+      <Text style={styles.hint}>Phones signed in to your account use this computer's model: directly on the same Wi-Fi, and from anywhere else through the relay (Settings → Where Lain thinks on the phone). Everything between them is encrypted with your account's keys; the relay only passes it along.</Text>
+      <SettingGroup>
+        <SettingLink
+          label="Serve my phones"
+          value={!status?.link ? '…' : !status.link.enabled ? 'OFF' : status.link.ready ? 'ON' : 'SIGN IN FIRST'}
+          onPress={status?.link ? () => { void desktop.setLink({ enabled: !status.link!.enabled }).then(refresh); } : undefined}
+        />
+        {status?.link?.relay?.available ? (
+          <SettingLink
+            label="From anywhere"
+            value={!status.link.relay.enabled ? 'OFF' : !status.link.ready ? '—' : RELAY_LABEL[status.link.relay.state] ?? status.link.relay.state.toUpperCase()}
+            onPress={() => { void desktop.setLink({ relay: !status.link!.relay!.enabled }).then(refresh); }}
+          />
+        ) : null}
+        {(status?.link?.devices ?? []).map((d) => (
+          <View key={d.id}>
+            <SettingLink
+              label={d.name}
+              value={d.blocked ? 'BLOCKED' : d.connected ? (d.via === 'relay' ? 'CONNECTED · RELAY' : 'CONNECTED · WI-FI') : `SEEN ${ago(d.lastSeen)}`}
+              onPress={() => setOpen(open === `phone:${d.id}` ? null : `phone:${d.id}`)}
+            />
+            {open === `phone:${d.id}` ? (
+              <View style={[styles.panel, styles.actions]}>
+                <Pressable onPress={() => { void desktop.setLink({ device: d.id, blocked: !d.blocked }).then(refresh); }}><Text style={styles.action}>{d.blocked ? 'UNBLOCK' : 'BLOCK'}</Text></Pressable>
+                <Pressable onPress={() => { void desktop.setLink({ device: d.id, forget: true }).then(refresh); }}><Text style={[styles.action, { color: C.danger }]}>FORGET</Text></Pressable>
+              </View>
+            ) : null}
+          </View>
+        ))}
+        {status?.link && !status.link.devices.length ? <Text style={styles.inline}>No phone has connected yet. On your phone, open Settings → Where Lain thinks and choose Automatic or My computer.</Text> : null}
       </SettingGroup>
 
       <Eyebrow>PLUGINS</Eyebrow>

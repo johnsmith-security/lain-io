@@ -1,5 +1,5 @@
 import { themedStyles } from '../../theme/themedStyles';
-// Settings sections for Lain: which model, and how she looks.
+// Settings sections for Lain: which model, where she thinks, and her news sources.
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { C } from '../../theme/colors';
@@ -7,23 +7,12 @@ import { Eyebrow } from '../../ui/Eyebrow';
 
 import { isInstalled, isUsable, resolveModel, type LainModelId } from '../../../modules/lain-ai/src';
 import { useModels } from '../lain/modelCatalog';
+import { useDesktopLink, type LainEngine } from '../lain/desktopLink';
 import { DEFAULT_NEWS_FEEDS, NEWS_FEEDS, type NewsTopic } from '../../lib/news';
 
 export type ModelId = LainModelId;
-export type LainLook = 'vaporwave' | 'wired';
-export type LainVoiceEffect = 'wired' | 'clean';
 
 const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
-
-const VOICES = [
-  { id: 'wired', icon: '◉', name: 'Through the Wired', sub: 'LINE · ROOM · STATIC' },
-  { id: 'clean', icon: '○', name: 'Clean', sub: 'JUST HER VOICE' },
-] as const;
-
-const LOOKS = [
-  { id: 'vaporwave', icon: '🌆', name: 'Vaporwave', sub: 'NEON · DREAMLIKE' },
-  { id: 'wired', icon: '◈', name: 'The Wired', sub: 'COOL · MINIMAL' },
-] as const;
 
 export function ModelChoice({ value, testBuilds, onChange }: { value: ModelId; testBuilds: boolean; onChange: (value: ModelId) => void }) {
   const models = useModels();
@@ -32,7 +21,7 @@ export function ModelChoice({ value, testBuilds, onChange }: { value: ModelId; t
   return (
     <>
       <Eyebrow>LAIN'S MIND</Eyebrow>
-      <Text style={styles.hint}>Choose the model profile for your Lain.</Text>
+      <Text style={styles.hint}>Her mind: the model Lain runs on.</Text>
       <View style={styles.models}>
         {Object.values(models).map((model) => {
           const selected = current === model.id;
@@ -51,52 +40,54 @@ export function ModelChoice({ value, testBuilds, onChange }: { value: ModelId; t
       </View>
       <View style={styles.note}>
         <Text style={styles.noteGlyph}>✳</Text>
-        <Text style={styles.noteText}>Lain is an AI character. Each model is downloaded once and runs only on this device.</Text>
+        <Text style={styles.noteText}>Lain is an AI character. Her model is downloaded once and runs only on this device.</Text>
       </View>
     </>
   );
 }
 
-export function LookChoice({ value, onChange }: { value: LainLook; onChange: (value: LainLook) => void }) {
-  return (
-    <>
-      <Eyebrow>LAIN'S APPEARANCE</Eyebrow>
-      <Text style={styles.hint}>Choose how Lain looks in your space.</Text>
-      <View style={styles.looks}>
-        {LOOKS.map((look) => {
-          const selected = value === look.id;
-          return (
-            <Pressable key={look.id} accessibilityRole="radio" accessibilityState={{ selected }} onPress={() => onChange(look.id)} style={[styles.look, selected && styles.lookSelected]}>
-              <Text style={styles.lookIcon}>{look.icon}</Text>
-              <Text style={styles.lookName}>{look.name}</Text>
-              <Text style={styles.lookSub}>{look.sub}</Text>
-              {selected && <Text style={styles.lookActive}>ACTIVE</Text>}
-            </Pressable>
-          );
-        })}
-      </View>
-    </>
-  );
-}
+const ENGINES: Array<{ id: LainEngine; name: string; sub: string; detail: string }> = [
+  { id: 'auto', name: 'Automatic', sub: 'COMPUTER WHEN REACHABLE · ELSE PHONE', detail: "Your computer's bigger model when it's reachable (at home or through the relay), this phone's model when it isn't." },
+  { id: 'desktop', name: 'My computer', sub: 'LAIN I/O DESKTOP', detail: "Only your computer. She can't answer when it's off or there's no connection." },
+  { id: 'phone', name: 'This phone', sub: 'ON-DEVICE · OFFLINE', detail: 'Only the model on this phone. Nothing leaves it.' },
+];
 
-export function VoiceChoice({ value, onChange }: { value: LainVoiceEffect; onChange: (value: LainVoiceEffect) => void }) {
+/** Phone: whether Lain thinks with this phone's model or your computer's (docs/PLAN-desktop.md §6). */
+export function EngineChoice({ value, onChange }: { value: LainEngine; onChange: (value: LainEngine) => void }) {
+  const link = useDesktopLink();
+  const name = link.desktop?.name ?? 'your computer';
+  const line = value === 'phone' ? '' : {
+    off: '',
+    searching: 'Looking for your computer. Open Lain IO on it, signed in to this account.',
+    connecting: `Connecting to ${name}…`,
+    connected: `● Connected to ${name}${link.via === 'relay' ? ' through the relay' : ' on this Wi-Fi'}${link.model ? ` · ${link.model.name}${link.model.backend ? ` on the ${link.model.backend}` : ''}` : ''}`,
+    unreachable: `${name} isn't reachable${link.error ? `: ${link.error}` : ''}. It has to be on, with Lain IO open.`,
+  }[link.state];
   return (
     <>
-      <Eyebrow>LAIN'S VOICE</Eyebrow>
-      <Text style={styles.hint}>How Lain sounds when she speaks. Her voice is generated on this device.</Text>
-      <View style={styles.looks}>
-        {VOICES.map((voice) => {
-          const selected = value === voice.id;
+      <Eyebrow>WHERE LAIN THINKS</Eyebrow>
+      <Text style={styles.hint}>Use the model on your computer (Lain I/O Desktop) from this phone. Her memory, tools and approvals stay here.</Text>
+      <View style={styles.models}>
+        {ENGINES.map((engine) => {
+          const selected = value === engine.id;
           return (
-            <Pressable key={voice.id} accessibilityRole="radio" accessibilityState={{ selected }} onPress={() => onChange(voice.id)} style={[styles.look, selected && styles.lookSelected]}>
-              <Text style={styles.lookIcon}>{voice.icon}</Text>
-              <Text style={styles.lookName}>{voice.name}</Text>
-              <Text style={styles.lookSub}>{voice.sub}</Text>
-              {selected && <Text style={styles.lookActive}>ACTIVE</Text>}
+            <Pressable key={engine.id} accessibilityRole="radio" accessibilityState={{ selected }} onPress={() => onChange(engine.id)} style={[styles.model, selected && styles.modelSelected]}>
+              <View style={styles.modelTop}>
+                <Text style={styles.modelName}>{engine.name}</Text>
+                <View style={[styles.radio, selected && styles.radioSelected]}>{selected && <View style={styles.radioInner} />}</View>
+              </View>
+              <Text style={styles.modelTag}>{engine.sub}</Text>
+              <Text style={styles.modelDetail}>{engine.detail}</Text>
             </Pressable>
           );
         })}
       </View>
+      {line ? (
+        <View style={styles.note}>
+          <Text style={styles.noteGlyph}>{link.state === 'connected' ? '◉' : '○'}</Text>
+          <Text style={styles.noteText}>{line}</Text>
+        </View>
+      ) : null}
     </>
   );
 }
@@ -157,11 +148,4 @@ const styles = themedStyles(() => StyleSheet.create({
   note: { flexDirection: 'row', alignItems: 'flex-start', gap: 9, padding: 12, marginBottom: 24, borderRadius: 12, backgroundColor: C.panelDeep, borderWidth: 1, borderColor: C.lineStrong },
   noteGlyph: { fontSize: 15, color: C.cyan },
   noteText: { flex: 1, fontSize: 9, lineHeight: 14, color: C.muted },
-  looks: { flexDirection: 'row', gap: 9, marginBottom: 25 },
-  look: { flex: 1, minHeight: 104, padding: 11, borderRadius: 13, backgroundColor: C.panel, borderWidth: 1, borderColor: C.line },
-  lookSelected: { borderColor: C.cyan, backgroundColor: C.panelSelected },
-  lookIcon: { fontSize: 19, marginBottom: 7, color: C.violet },
-  lookName: { fontSize: 11, color: C.ink, fontWeight: '700' },
-  lookSub: { fontSize: 6.5, color: C.muted, letterSpacing: 0.8, marginTop: 4 },
-  lookActive: { fontSize: 7, color: C.cyan, fontWeight: '800', letterSpacing: 1, marginTop: 8 },
 }));

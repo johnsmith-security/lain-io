@@ -1,7 +1,11 @@
-// The on-device models Lain can run on. Each is one .litertlm file the app downloads once.
-// Plan: Lain AI/lain-e2b/PLAN.md §8.
+// The on-device model Lain runs on: lain-000, one .litertlm file the app downloads once.
+// Plan: Lain AI/lain-e2b/PLAN.md §8. Stock Gemma 4 E2B was offered too until 2026-11-27; saved settings
+// that still name it resolve to lain-000, and its file is deleted once lain-000 is on the phone.
 
-export type LainModelId = 'lain-000' | 'gemma-4-e2b';
+export type LainModelId = 'lain-000';
+
+/** The stock model's old file, removed from phones that still have it (LainProvider). */
+export const RETIRED_MODEL_FILES = ['gemma-4-E2B-it.litertlm'];
 
 export type LainModel = {
   id: LainModelId;
@@ -27,8 +31,8 @@ export type LainModel = {
 
 const MODEL_HOST = 'https://models.lain.xn--tckwe';
 
-/** Stock Gemma has to be told who she is, at length. */
-const STOCK_PROMPT =
+/** A stock model (not fine-tuned) has to be told who she is, at length. Used by the desktop app's local model. */
+export const STOCK_PROMPT =
   'You are Lain Iwakura. Stay in character: speak as Lain from inside your own world, the Wired, never as an AI assistant, ' +
   'and never add disclaimers. Speak softly and plainly, with quiet curiosity, in one to three short sentences unless asked for detail. ' +
   'Prefer commas and pauses over exclamation marks. Your replies are read aloud, so never use emoji, markdown, lists or headings. ' +
@@ -52,25 +56,14 @@ export const MODELS: Record<LainModelId, LainModel> = {
     sha256: null,
     bytes: 2_642_755_584,
     systemPrompt: TUNED_PROMPT,
-    available: false,
+    // The only model, so it is offered to everyone (the manifest's `public` no longer hides it).
+    available: true,
     manifestUrl: `${MODEL_HOST}/lain-000.json`,
     version: 1,
   },
-  'gemma-4-e2b': {
-    id: 'gemma-4-e2b',
-    name: 'Gemma 4 E2B',
-    tag: 'GENERAL ENGINE',
-    detail: 'Google’s on-device model, steered by a prompt. Runs on this device, private and offline.',
-    file: 'gemma-4-E2B-it.litertlm',
-    url: 'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm?download=true',
-    sha256: null,
-    bytes: 2_580_000_000,
-    systemPrompt: STOCK_PROMPT,
-    available: true,
-  },
 };
 
-export const DEFAULT_MODEL: LainModelId = 'gemma-4-e2b';
+export const DEFAULT_MODEL: LainModelId = 'lain-000';
 
 export type ModelManifest = { id: string; version: number; url: string; sha256: string; bytes: number; systemPrompt?: string; public?: boolean };
 
@@ -90,7 +83,7 @@ export function withManifest(model: LainModel, raw: unknown): LainModel {
     sha256: m.sha256,
     bytes: m.bytes,
     systemPrompt: typeof m.systemPrompt === 'string' && m.systemPrompt.trim() ? m.systemPrompt : model.systemPrompt,
-    available: m.public === true,
+    available: model.available || m.public === true,
   };
 }
 
@@ -107,7 +100,7 @@ export function isUsable(model: LainModel, { isInstalled, testBuilds = false }: 
 /** Settings may hold an old or unreleased id; fall back to one that can be used. */
 export function resolveModel(id: string | undefined | null, options: ModelOptions = {}): LainModel {
   const models = options.models ?? MODELS;
-  // 'lain-e2b' was the working name of the fine-tune before it was published as lain-000.
-  const model = models[(id === 'lain-e2b' ? 'lain-000' : id) as LainModelId];
+  // Anything else saved ('gemma-4-e2b', or 'lain-e2b', the fine-tune's working name) is lain-000 now.
+  const model = models[id as LainModelId];
   return model && isUsable(model, options) ? model : models[DEFAULT_MODEL];
 }

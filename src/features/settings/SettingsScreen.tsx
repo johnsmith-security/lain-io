@@ -15,12 +15,12 @@ import { Eyebrow } from '../../ui/Eyebrow';
 import { ScreenScroll } from '../../ui/ScreenScroll';
 import { ScreenTitle } from '../../ui/ScreenTitle';
 import { ThemeChoice } from './ThemePreferences';
-import { LookChoice, ModelChoice, NewsChoice, VoiceChoice, type ModelId } from './LainPreferences';
+import { EngineChoice, ModelChoice, NewsChoice, type ModelId } from './LainPreferences';
 import { allowNotifications } from '../lain/assistant/tools';
 import { AccountSheets, type AccountSheet } from './AccountSheets';
 import { SettingGroup, SettingLink, SettingRow, rows } from './SettingRows';
 import { AssistantChoice } from './AssistantPreferences';
-import { DesktopChoice } from './DesktopPreferences';
+import { DesktopChoice, isDesktop } from './DesktopPreferences';
 
 export function SettingsScreen() {
   const session = useSession();
@@ -101,9 +101,8 @@ export function SettingsScreen() {
       </Pressable>
 
       <ModelChoice value={(settings?.selectedModel ?? 'lain-000') as ModelId} testBuilds={settings?.testBuilds ?? false} onChange={(selectedModel) => save({ selectedModel })} />
+      {!isDesktop ? <EngineChoice value={settings?.lainEngine ?? 'auto'} onChange={(lainEngine) => save({ lainEngine })} /> : null}
       <ThemeChoice value={appTheme} onChange={(appTheme) => { chooseTheme(appTheme).catch(showError('Theme', 'Could not save.')); }} />
-      <LookChoice value={settings?.lainStyle ?? 'vaporwave'} onChange={(lainStyle) => save({ lainStyle })} />
-      <VoiceChoice value={settings?.lainVoice ?? 'wired'} onChange={(lainVoice) => save({ lainVoice })} />
       <AssistantChoice settings={settings ?? null} save={save} />
       <DesktopChoice />
       <NewsChoice value={settings?.newsFeeds} onChange={(newsFeeds) => save({ newsFeeds })} />

@@ -1,6 +1,6 @@
 // Terminal-style transcript shown beside the 3D Lain while the keyboard is open.
 import React, { useRef } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { getDb } from '../../db/native';
 import { showError } from '../../lib/alerts';
 import { C, MONO } from '../../theme/colors';
@@ -48,6 +48,7 @@ export function LainLog({ hidden }: { hidden: boolean }) {
           <View key={message.id} style={styles.message}>
             <Text style={[styles.role, message.role === 'lain' ? styles.roleLain : styles.roleYou]}>{message.role === 'lain' ? 'LAIN  >' : 'YOU   >'}</Text>
             {/* The video sits outside the long-press area so the player receives its own taps. */}
+            {message.photo ? <Image source={{ uri: message.photo }} style={styles.photo} resizeMode="cover" accessibilityLabel="Your photo" /> : null}
             {firstExternalMediaUrl(message.text) ? <View style={styles.external}><ExternalMedia url={firstExternalMediaUrl(message.text)!} /></View> : null}
             <Pressable disabled={message.role !== 'lain'} onLongPress={() => reportReply(message.id, message.text)} delayLongPress={350} accessibilityHint={message.role === 'lain' ? 'Long press to report this reply' : undefined}>
               <Text style={[styles.text, message.role === 'lain' ? styles.textLain : styles.textYou]}>{message.text}</Text>
@@ -67,6 +68,7 @@ const styles = themedStyles(() => StyleSheet.create({
   scroll: { flex: 1, height: 0, minHeight: 0 },
   content: { flexGrow: 1, paddingBottom: 14 },
   message: { marginBottom: 12 },
+  photo: { width: 120, height: 90, borderRadius: 6, marginVertical: 4 },
   external: { width: '100%', maxWidth: 240, marginVertical: 5, borderRadius: 8, overflow: 'hidden' },
   role: { fontSize: 7, fontWeight: '800', letterSpacing: 1.1, marginBottom: 3 },
   roleLain: { color: C.cyan },

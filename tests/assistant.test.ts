@@ -179,6 +179,21 @@ check('direct news', dc("what's the news")?.tool === 'news' && dc('any tech news
 check('direct news: no topic from filler', Object.keys(dc('read me the headlines')?.args ?? { x: 1 }).length === 0);
 check('posting news is never automatic', dc('post the news that I got a job') === null);
 
+// ---- the fast path (assistant/quick.ts) ----
+import { bare, quickAnswer, quickCall } from '../src/features/lain/assistant/quick';
+const qc = (said: string) => quickCall(said);
+check('fast: timer', qc('set a timer for 10 minutes')?.args.minutes === 10 && qc('Lain, 5 minute timer please')?.args.minutes === 5 && qc('start a 90 second countdown')?.args.minutes === 1.5);
+check('fast: alarm', qc('wake me up at 7')?.args.time === '07:00' && qc('set an alarm for 6:30 pm')?.args.time === '18:30' && qc('alarm at 19:00')?.args.time === '19:00' && qc('alarm at 25:00') === null);
+check('fast: torch and volume', qc('torch on')?.args.on === true && qc('turn off the flashlight')?.args.on === false && qc('louder')?.args.change === 'up' && qc('set volume to 40%')?.args.level === 40);
+check('fast: music, battery, clock', qc('pause')?.args.action === 'pause' && qc('next song')?.args.action === 'next' && qc('how much battery do i have')?.tool === 'battery' && qc('cancel my timer')?.args.action === 'cancel_timer');
+check('fast: sums and units', qc("what's 15% of 80")?.tool === 'calculate' && qc('convert 10 miles to km')?.args.to === 'km' && qc('what is 72 fahrenheit in celsius')?.tool === 'convert');
+check('fast: anything unclear goes to the model', ['set a timer for when the pasta is done', 'play some jazz', 'what time is it', 'turn the light on in the kitchen', 'what is love', 'post hello', 'message @bob hi'].every((s) => qc(s) === null));
+check('fast: respects what this build can do', quickCall('torch on', () => false) === null);
+check('fast: bare', bare('Hey Lain, torch on please!') === 'torch on');
+check('fast answer: timer', quickAnswer({ tool: 'set_timer', args: { minutes: 5 } }, { started: true, length: '5 min', label: null }, 0) === "5 min. I'll tell you when it's over.");
+check('fast answer: error goes to the model', quickAnswer({ tool: 'set_timer', args: {} }, { error: 'no clock app' }) === null);
+check('fast answer: convert', quickAnswer({ tool: 'convert', args: {} }, { '10 miles': '16.09 km' }) === '10 miles is 16.09 km.');
+
 // ---- times ----
 const now = new Date(2026, 10, 21, 9, 30).getTime();
 check('in 20 minutes', parseWhen({ in_minutes: 20 }, now) === now + 20 * 60_000);

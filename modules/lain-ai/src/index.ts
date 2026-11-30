@@ -65,7 +65,10 @@ type LainAiNative = {
   /** The answer to an onCoreRequest. */
   coreReply?(id: string, answer: string, pending: string | null, ran: string[], spoken?: boolean): boolean;
   /** Like generate; with `speak`, a plain-talk reply is spoken sentence by sentence as it's written. */
-  generateStream?(prompt: string, speak: boolean): Promise<{ text: string; spoken: boolean }>;
+  /** `images`: local photo URIs shown to her with this message (needs a vision export: see canSeePhotos). */
+  generateStream?(prompt: string, speak: boolean, images?: string[] | null): Promise<{ text: string; spoken: boolean }>;
+  /** True when the loaded model can be shown photos. */
+  canSeePhotos?(): boolean;
   /** A spoken conversation is going on in the Lain tab: she can be interrupted by voice. */
   setInterruptible?(on: boolean): boolean;
   /** The Lain tab's status, so the panel and widget show the same Lain. */
@@ -123,7 +126,6 @@ type LainAiNative = {
 };
 
 const nativeModule = requireOptionalNativeModule<LainAiNative>('LainAi');
-export const GEMMA_MODEL_URL = 'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm?download=true';
 /** Kokoro-82M int8, English, packaged for sherpa-onnx (Apache-2.0). */
 export const LAIN_VOICE_URL = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-en-v0_19.tar.bz2';
 export const LainAi = nativeModule;

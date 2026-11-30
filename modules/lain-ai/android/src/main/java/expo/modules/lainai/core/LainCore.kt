@@ -13,6 +13,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
@@ -20,6 +21,8 @@ import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.ai.edge.litertlm.SpeculativeDecodingConfig
+import com.google.ai.edge.litertlm.SpeculativeDecodingMode
 import expo.modules.lainai.LainVoice
 import expo.modules.lainai.VOICE_ARCHIVE_ROOT
 import expo.modules.lainai.avatar.AvatarActivity
@@ -223,8 +226,12 @@ object LainCore {
     val config = conversationConfig(systemPrompt)
     // A backend only counts once a conversation exists: an engine can "initialize" on the GPU
     // and still be unusable (e.g. ops the GPU delegate doesn't support), so that falls back too.
-    fun start(backend: Backend): Pair<Engine, Conversation> {
-      val candidate = Engine(EngineConfig(modelPath = file.absolutePath, backend = backend, maxNumTokens = MAX_CONTEXT_TOKENS, cacheDir = cache))
+    // Speculative decoding (ADAPTIVE: on when the export can draft and verify, else off) writes
+    // replies faster. The combination that started is remembered per file, so later loads go straight to it.
+    val comboKey = "engineCombo:${file.name}:${file.length()}"
+    fun startOne(backend: Backend, vision: Backend?, speculative: Boolean): Pair<Engine, Conversation> {
+      val candidate = Engine(EngineConfig(modelPath = file.absolutePath, backend = backend, visionBackend = vision, maxNumTokens = MAX_CONTEXT_TOKENS, cacheDir = cache,
+        speculativeDecodingConfig = if (speculative) SpeculativeDecodingConfig(SpeculativeDecodingMode.ADAPTIVE) else null))
       try {
         candidate.initialize()
         return candidate to candidate.createConversation(config)
@@ -232,6 +239,28 @@ object LainCore {
         runCatching { candidate.close() }
         throw error
       }
+    }
+    // Her eyes: a model exported with its vision encoder can be shown photos. A text-only file
+    // (every lain-000 up to v3's text export) doesn't start with a vision backend, so it loads without one.
+    fun start(backend: Backend): Pair<Engine, Conversation> {
+      val vision = if (backend is Backend.GPU) Backend.GPU() else Backend.CPU()
+      // (vision, speculative), best first; a remembered combination that worked is tried first.
+      val combos = listOf(true to true, false to true, true to false, false to false)
+      val known = prefs().getString(comboKey, null)?.split(',')?.let { (v, sp) -> v.toBoolean() to sp.toBoolean() }
+      var last: Throwable? = null
+      for ((withVision, speculative) in listOfNotNull(known) + combos.filter { it != known }) {
+        try {
+          val started = startOne(backend, if (withVision) vision else null, speculative)
+          visionLoaded = withVision
+          prefs().edit().putString(comboKey, "$withVision,$speculative").apply()
+          Log.i(TAG, "${file.name} started: vision=$withVision speculative=$speculative")
+          return started
+        } catch (error: Throwable) {
+          Log.i(TAG, "${file.name}: vision=$withVision speculative=$speculative didn't start (${error.message?.take(120)})")
+          last = error
+        }
+      }
+      throw last ?: IllegalStateException("The model could not start.")
     }
     var gpuError: Throwable? = null
     val started = try {
@@ -279,6 +308,9 @@ object LainCore {
     }
   }
 
+  /** True when the loaded model can be shown photos (it was exported with its vision encoder). */
+  @Volatile var visionLoaded = false; private set
+
   suspend fun generate(prompt: String): String {
     Log.i(TAG, "generate: ${prompt.length} chars, loaded=$isLoaded")
     cancelUnload()
@@ -299,19 +331,21 @@ object LainCore {
    * few turns (the tool call in progress included), instead of failing. If the engine still says the
    * context is full, it starts over with less and tries once more.
    */
-  private suspend fun send(start: Conversation, prompt: String, out: StringBuilder, onChunk: (String) -> Unit) {
+  private suspend fun send(start: Conversation, prompt: String, out: StringBuilder, images: List<String> = emptyList(), onChunk: (String) -> Unit) {
     var active = start
     val used = tokensIn(active)
-    if (!fits(used, prompt)) active = startOver(CARRY_CHARS, "context at ${used ?: "~${estimatedTokens()}"} of $MAX_CONTEXT_TOKENS tokens")
+    // A photo costs about 300 tokens of context (Gemma 4's vision encoder).
+    if (!fits(used, prompt + " ".repeat(images.size * 900))) active = startOver(CARRY_CHARS, "context at ${used ?: "~${estimatedTokens()}"} of $MAX_CONTEXT_TOKENS tokens")
     try {
-      bounded(active, prompt, out, onChunk)
+      bounded(active, prompt, out, images, onChunk)
     } catch (error: Throwable) {
       if (out.isNotEmpty() || !contextFull(error)) throw error
       Log.w(TAG, "context full: ${error.message}")
       active = startOver(CARRY_CHARS / 4, "the engine said the context is full")
-      bounded(active, prompt, out, onChunk)
+      bounded(active, prompt, out, images, onChunk)
     }
-    turns.addLast(prompt to out.toString())
+    // Carried over (as text) if the conversation has to start again: the photo itself isn't.
+    turns.addLast((if (images.isEmpty()) prompt else "[the user showed you a photo] $prompt") to out.toString())
     while (turns.size > MAX_TURNS_KEPT) turns.removeFirst()
     Log.i(TAG, "context: ${conversation?.let { tokensIn(it) } ?: "~${estimatedTokens()}"} of $MAX_CONTEXT_TOKENS tokens")
   }
@@ -371,10 +405,12 @@ object LainCore {
    * Runs one reply with the limits above: stops it (cancelProcess, so the engine is free again)
    * when it runs past [MAX_REPLY_CHARS] or [GENERATION_TIMEOUT_MS]. What was written so far is kept.
    */
-  private suspend fun bounded(active: Conversation, prompt: String, out: StringBuilder, onChunk: (String) -> Unit) {
+  private suspend fun bounded(active: Conversation, prompt: String, out: StringBuilder, images: List<String>, onChunk: (String) -> Unit) {
     val startedAt = System.currentTimeMillis()
+    val message = if (images.isEmpty()) null
+      else Contents.of(images.map { Content.ImageFile(it.removePrefix("file://")) } + Content.Text(prompt))
     val finished = withTimeoutOrNull(GENERATION_TIMEOUT_MS) {
-      active.sendMessageAsync(prompt).takeWhile { out.length < MAX_REPLY_CHARS }.collect { onChunk(it.toString()) }
+      (if (message == null) active.sendMessageAsync(prompt) else active.sendMessageAsync(message)).takeWhile { out.length < MAX_REPLY_CHARS }.collect { onChunk(it.toString()) }
       out.length < MAX_REPLY_CHARS
     }
     if (finished != true) {
@@ -387,6 +423,7 @@ object LainCore {
   data class Generated(val text: String, val spoken: Boolean)
 
   private val TOOL_START = Regex("""^\s*(CALL\b|\{|```|\[|[a-z_]{2,30}\s*[({]|print\()""", RegexOption.IGNORE_CASE)
+  private val FIRST_PAUSE = Regex(""",(?=\s)""")
   private val SENTENCE_END = Regex("""[.!?…]+[\"'”’)]*(?=\s)|\n+""")
 
   /**
@@ -394,10 +431,11 @@ object LainCore {
    * end of its first sentence instead of after the whole reply. A reply that looks like a tool call
    * stays silent; so does the rest of a reply once tool syntax shows up in it.
    */
-  suspend fun generateStream(prompt: String, speak: Boolean): Generated {
-    Log.i(TAG, "generate (streaming): ${prompt.length} chars, loaded=$isLoaded")
+  suspend fun generateStream(prompt: String, speak: Boolean, images: List<String> = emptyList()): Generated {
+    Log.i(TAG, "generate (streaming): ${prompt.length} chars, ${images.size} photo(s), loaded=$isLoaded")
     cancelUnload()
     if (!ensureLoaded()) throw IllegalStateException("Load the Lain model before sending a message.")
+    if (images.isNotEmpty() && !visionLoaded) throw IllegalStateException("This version of Lain can't see photos yet. Update her model in Settings when a new one is out.")
     val startedAt = System.currentTimeMillis()
     val full = StringBuilder()
     var mode = if (speak) 0 else -1 // 0 undecided, 1 speaking, -1 silent
@@ -413,7 +451,10 @@ object LainCore {
       while (true) {
         val rest = full.substring(said)
         val end = SENTENCE_END.find(rest)
+        // Her first words go to the voice at the first comma when the phrase is long enough: she starts sooner.
+        val pause = if (said == 0) FIRST_PAUSE.find(rest)?.takeIf { it.range.first >= 24 && (end == null || it.range.first < end.range.first) } else null
         val cut = when {
+          pause != null -> pause.range.last + 1
           end != null -> end.range.last + 1
           final -> rest.length
           else -> return
@@ -433,7 +474,7 @@ object LainCore {
       model.withLock {
         withContext(Dispatchers.IO) {
           val active = conversation ?: throw IllegalStateException("Load the Lain model before sending a message.")
-          send(active, prompt, full) { full.append(it); feed(false) }
+          send(active, prompt, full, images) { full.append(it); feed(false) }
           feed(true)
           Log.i(TAG, "reply complete after ${System.currentTimeMillis() - startedAt} ms (${full.length} chars, spoken=${sink != null})")
           full.toString().trim()

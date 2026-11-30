@@ -1,7 +1,7 @@
 import { themedStyles } from '../../theme/themedStyles';
 // A post in the feed: author, text, media, link, repost, and like / relay actions.
 import React, { useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import { useLikes, usePost, useProfile, useReposts } from '../../db/hooks';
 import { getDb, shortFingerprint, type Post, type Report } from '../../db/native';
 import { showError } from '../../lib/alerts';
@@ -9,6 +9,7 @@ import { timeAgo } from '../../lib/time';
 import { C } from '../../theme/colors';
 import { common } from '../../theme/common';
 import { AvatarFace } from '../../ui/AvatarFace';
+import { popup, toast } from '../../ui/Popup';
 import { ReportPanel } from '../../ui/ReportPanel';
 import { DecayFrame, DecayText, LifeMeter, decayOf, usePostLife } from './Decay';
 import { LinkCard } from './LinkCard';
@@ -56,27 +57,34 @@ export function PostCard({ post, showSensitive, me }: { post: Post; showSensitiv
   const [reporting, setReporting] = useState(false);
   const [sending, setSending] = useState(false);
   // ··· menu: report / block for other people's posts, delete for your own (Play & App Store UGC rules).
+  const who = author ? `@${author.username}` : 'the author';
+  const text = post.body?.trim();
+  const share = text ? [{ icon: '↗', label: 'Share text', hint: 'Send it to another app', onPress: () => { void Share.share({ message: `${text}\n\n— ${name} (${who}) on Lain IO` }).catch(() => undefined); } }] : [];
   const menu = () => {
+    const subtitle = `${handle}  ·  ${timeAgo(post.createdAt)}`;
     if (mine) {
-      Alert.alert('Your post', undefined, [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Delete post', style: 'destructive', onPress: () => { getDb().social.deletePost(post.id).catch(showError('Couldn’t delete')); } },
-      ]);
+      popup.menu({ title: 'Your post', subtitle, items: [
+        ...share,
+        { icon: '✕', label: 'Delete post', hint: 'Removes it from the Wired for everyone', destructive: true, onPress: () => {
+          void popup.confirm({ title: 'Delete this post?', message: 'It disappears from every feed and the relays. This can’t be undone.', confirm: 'Delete', destructive: true })
+            .then((ok) => { if (ok) getDb().social.deletePost(post.id).then(() => toast.show({ title: 'Post deleted', tone: 'success' })).catch(showError('Couldn’t delete')); });
+        } },
+      ] });
       return;
     }
-    Alert.alert(name, undefined, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: `Block ${author ? `@${author.username}` : 'author'}`, style: 'destructive', onPress: () => Alert.alert('Block?', 'You won’t see their posts and they can’t message you.', [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Block', style: 'destructive', onPress: () => { getDb().safety.block(post.author).catch(showError('Couldn’t block')); } },
-      ]) },
-      { text: 'Report post', onPress: () => setReporting(true) },
-    ]);
+    popup.menu({ title: name, subtitle, items: [
+      ...share,
+      { icon: '⚑', label: 'Report post', hint: 'Moderators review it within 24 hours', onPress: () => setReporting(true) },
+      { icon: '⊘', label: `Block ${who}`, hint: 'Hide their posts and stop their messages', destructive: true, onPress: () => {
+        void popup.confirm({ title: `Block ${who}?`, message: 'You won’t see their posts and they can’t message you. You can unblock them in Settings.', confirm: 'Block', destructive: true })
+          .then((ok) => { if (ok) getDb().safety.block(post.author).then(() => toast.show({ title: `${who} blocked`, tone: 'success' })).catch(showError('Couldn’t block')); });
+      } },
+    ] });
   };
   const report = (reason: Report['reason']) => {
     setSending(true);
     getDb().moderation.report({ kind: 'post', target: post.ref, reason })
-      .then(() => { setReporting(false); Alert.alert('Reported', 'Thanks. Moderators review reports within 24 hours. You can also block this person from the ··· menu.'); })
+      .then(() => { setReporting(false); toast.show({ title: 'Reported', detail: 'Thanks. Moderators review reports within 24 hours. You can also block this person from the ··· menu.', tone: 'success', ms: 5000 }); })
       .catch(showError('Report failed'))
       .finally(() => setSending(false));
   };
