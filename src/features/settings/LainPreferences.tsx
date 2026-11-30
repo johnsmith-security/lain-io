@@ -1,5 +1,5 @@
 import { themedStyles } from '../../theme/themedStyles';
-// Settings sections for Lain: which model, where she thinks, and her news sources.
+// Settings sections for Lain: which model, and where she thinks.
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { C } from '../../theme/colors';
@@ -8,7 +8,6 @@ import { Eyebrow } from '../../ui/Eyebrow';
 import { isInstalled, isUsable, resolveModel, type LainModelId } from '../../../modules/lain-ai/src';
 import { useModels } from '../lain/modelCatalog';
 import { useDesktopLink, type LainEngine } from '../lain/desktopLink';
-import { DEFAULT_NEWS_FEEDS, NEWS_FEEDS, type NewsTopic } from '../../lib/news';
 
 export type ModelId = LainModelId;
 
@@ -92,47 +91,7 @@ export function EngineChoice({ value, onChange }: { value: LainEngine; onChange:
   );
 }
 
-const TOPICS: Array<[NewsTopic, string]> = [['world', 'WORLD'], ['tech', 'TECH'], ['science', 'SCIENCE'], ['japan', 'JAPAN']];
-
-/** Which RSS feeds Lain reads when you ask for the news. Each feed only sees the download request. */
-export function NewsChoice({ value, onChange }: { value: string[] | undefined; onChange: (value: string[]) => void }) {
-  const picked = value?.length ? value : DEFAULT_NEWS_FEEDS;
-  const toggle = (id: string) => {
-    const next = picked.includes(id) ? picked.filter((f) => f !== id) : [...picked, id];
-    if (next.length) onChange(next);
-  };
-  return (
-    <>
-      <Eyebrow>LAIN'S NEWS SOURCES</Eyebrow>
-      <Text style={styles.hint}>Ask Lain “what’s the news?”. She reads these feeds directly: nobody sees what you ask about.</Text>
-      {TOPICS.map(([topic, label]) => (
-        <View key={topic} style={styles.newsGroup}>
-          <Text style={styles.newsTopic}>{label}</Text>
-          <View style={styles.chips}>
-            {NEWS_FEEDS.filter((f) => f.topic === topic).map((feed) => {
-              const on = picked.includes(feed.id);
-              return (
-                <Pressable key={feed.id} accessibilityRole="checkbox" accessibilityState={{ checked: on }} onPress={() => toggle(feed.id)} style={[styles.chip, on && styles.chipOn]}>
-                  <Text style={[styles.chipText, on && styles.chipTextOn]}>{on ? '✓ ' : ''}{feed.name}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
-      ))}
-      <View style={{ height: 18 }} />
-    </>
-  );
-}
-
 const styles = themedStyles(() => StyleSheet.create({
-  newsGroup: { marginBottom: 10 },
-  newsTopic: { fontSize: 7, color: C.cyan, letterSpacing: 1.3, fontWeight: '800', marginBottom: 6 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
-  chip: { paddingHorizontal: 11, paddingVertical: 7, borderRadius: 16, borderWidth: 1, borderColor: C.line, backgroundColor: C.panel },
-  chipOn: { borderColor: C.pink, backgroundColor: C.panelSelected },
-  chipText: { fontSize: 10, color: C.muted, fontWeight: '600' },
-  chipTextOn: { color: C.ink, fontWeight: '700' },
   hint: { fontSize: 10, color: C.muted, marginTop: 6, marginBottom: 10 },
   models: { gap: 9, marginBottom: 14 },
   model: { padding: 13, borderRadius: 13, backgroundColor: C.panel, borderWidth: 1, borderColor: C.line },

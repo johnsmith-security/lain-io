@@ -168,6 +168,15 @@ const newsChecks = (async () => {
   const all = await headlines(feeds, { fetch: fake, now });
   check('headlines: round-robin across feeds', all.items.map((h) => h.source).join(',') === 'BBC News,The Verge,BBC News', all.items.map((h) => h.source).join(','));
   check('headlines: failed feed named', all.failed.join() === 'Down');
+  const many: NewsFeed[] = (['world', 'world', 'world', 'world', 'world', 'world', 'world', 'tech', 'science', 'japan'] as const)
+    .map((topic, i) => ({ id: `m${i}`, name: `M${i}`, url: `https://m/${i}`, topic }));
+  const manyFake = async (url: string) => {
+    const i = Number(url.split('/').pop());
+    return { ok: true, status: 200, text: async () => `<rss><channel><item><title>Story ${i}</title><link>https://m/a${i}</link><pubDate>${new Date(now - (10 - i) * 60_000).toUTCString()}</pubDate></item></channel></rss>` };
+  };
+  const mixed = await headlines(many, { fetch: manyFake, now, limit: 6 });
+  check('headlines: every topic reached in a short list', new Set(mixed.items.map((h) => h.topic)).size === 4, mixed.items.map((h) => h.source).join(','));
+  check('headlines: freshest feed of a topic first', mixed.items[0]?.source === 'M6', mixed.items.map((h) => h.source).join(','));
   const tech = await headlines(feeds, { topic: 'tech', fetch: fake, now });
   check('headlines: topic narrows to its feeds', tech.items.length === 1 && tech.items[0].source === 'The Verge');
   const word = await headlines(feeds, { topic: 'exam', fetch: fake, now });

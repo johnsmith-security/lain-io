@@ -1,5 +1,5 @@
-// News from RSS and Atom feeds the user picks (Settings › Lain › News sources), with no account,
-// key or server of ours. Used by Lain's `news` tool (on the phone) and by the "Breaking" bot
+// News from RSS and Atom feeds (all of NEWS_FEEDS, for everyone: there is no setting), with no
+// account, key or server of ours. Used by Lain's `news` tool (on the phone) and by the "Breaking" bot
 // (tools/breaking-bot.ts), which relays new headlines into the Feed. Only the feed request leaves
 // the phone: no personal data, no search terms (topics are filtered here, after the download).
 // Pure parsing and fetch code with no XML library: tested in Node (tests/assistant.test.ts).
@@ -27,9 +27,6 @@ export const NEWS_FEEDS: NewsFeed[] = [
   { id: 'nasa', name: 'NASA', url: 'https://www.nasa.gov/news-release/feed/', topic: 'science' },
   { id: 'japantimes', name: 'The Japan Times', url: 'https://www.japantimes.co.jp/feed/', topic: 'japan' },
 ];
-
-/** What a new account reads until it picks its own. */
-export const DEFAULT_NEWS_FEEDS = ['bbc-world', 'npr', 'verge', 'ars', 'sciencedaily'];
 
 export type Headline = {
   title: string;
@@ -200,11 +197,6 @@ export async function fetchShareImage(articleUrl: string, options: { fetch?: Fet
   }
 }
 
-export const feedsById = (ids: readonly string[] | undefined): NewsFeed[] => {
-  const picked = (ids?.length ? ids : DEFAULT_NEWS_FEEDS).map((id) => NEWS_FEEDS.find((f) => f.id === id)).filter((f): f is NewsFeed => Boolean(f));
-  return picked.length ? picked : NEWS_FEEDS.filter((f) => DEFAULT_NEWS_FEEDS.includes(f.id));
-};
-
 /** "tech" / "technology" / "science" … → a topic; anything else is a search word. */
 export function topicOf(raw: string): NewsTopic | null {
   const t = raw.toLowerCase();
@@ -227,7 +219,9 @@ export function matches(h: Headline, query: string): boolean {
 
 /**
  * Today's headlines from `feeds`: newest first, the same story once (by title), at most `limit`.
- * `topic`: a topic ("tech") narrows to its feeds (all of that topic, if none are picked);
+ * Topics take turns, and within a topic the freshest feeds go first, so a short list still draws
+ * on every topic and no feed is stuck behind the ones listed before it.
+ * `topic`: a topic ("tech") narrows to its feeds;
  * other words filter the headlines. Feeds that fail are left out and named in `failed`.
  */
 export async function headlines(feeds: NewsFeed[], options: { topic?: string; limit?: number; fetch?: Fetch; now?: number; maxAgeMs?: number } = {}): Promise<{ items: Headline[]; failed: string[] }> {
@@ -236,7 +230,7 @@ export async function headlines(feeds: NewsFeed[], options: { topic?: string; li
   let sources = feeds;
   if (topic) {
     sources = feeds.filter((f) => f.topic === topic);
-    if (!sources.length) sources = NEWS_FEEDS.filter((f) => f.topic === topic).slice(0, 3);
+    if (!sources.length) sources = NEWS_FEEDS.filter((f) => f.topic === topic);
   }
   const results = await Promise.allSettled(sources.map((f) => fetchFeed(f, { fetch: options.fetch })));
   const failed = sources.filter((_, i) => results[i].status === 'rejected').map((f) => f.name);
@@ -246,9 +240,15 @@ export async function headlines(feeds: NewsFeed[], options: { topic?: string; li
   const perFeed = results.map((r) => (r.status === 'fulfilled' ? r.value : [])
     .filter((h) => !h.at || now - h.at < maxAge)
     .filter((h) => topic || !query || matches(h, query)));
+  // Feeds by topic, freshest first, then one from each topic in turn.
+  const byTopic = new Map<NewsTopic, Headline[][]>();
+  sources.forEach((f, i) => { if (perFeed[i].length) byTopic.set(f.topic, [...(byTopic.get(f.topic) ?? []), perFeed[i]]); });
+  const groups = [...byTopic.values()].map((lists) => lists.sort((a, b) => b[0].at - a[0].at));
+  const order: Headline[][] = [];
+  for (let i = 0; groups.some((g) => i < g.length); i++) for (const g of groups) if (g[i]) order.push(g[i]);
   // Round-robin across feeds, so one busy feed doesn't fill the list.
   const merged: Headline[] = [];
-  for (let i = 0; perFeed.some((list) => i < list.length); i++) for (const list of perFeed) if (list[i]) merged.push(list[i]);
+  for (let i = 0; order.some((list) => i < list.length); i++) for (const list of order) if (list[i]) merged.push(list[i]);
   const items: Headline[] = [];
   for (const h of merged) {
     const key = h.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();

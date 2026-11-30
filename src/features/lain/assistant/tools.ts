@@ -7,7 +7,7 @@ import { listName, type LainDb, type Settings } from '../../../db/native';
 import { catchUpSince, markCaughtUp, newSignals } from '../digest';
 import { calculate, convert, formatNumber } from './calc';
 import { define, forecast, geocode, sunTimes, timeIn, webSearch, wikipedia, type Place } from './knowledge';
-import { feedsById, headlines } from '../../../lib/news';
+import { NEWS_FEEDS, headlines } from '../../../lib/news';
 import { reminderNext, scheduleReminder } from './notices';
 import { hhmm, nextOccurrence, nowText, parseClock, parseRepeat, parseWhen, repeatLabel, spokenWhen, startOfDay } from './when';
 
@@ -607,7 +607,7 @@ const MORE_PHONE_TOOLS: Tool[] = [
       if (name === 'good_morning' || name === 'morning') {
         const weather = await briefWeather();
         const day = env.locked ? null : await dayPlan(env, 0);
-        const news = await headlines(feedsById(env.settings.newsFeeds), { limit: 3, now: env.now }).catch(() => null);
+        const news = await headlines(NEWS_FEEDS, { limit: 3, now: env.now }).catch(() => null);
         return {
           weather: weather ?? 'unknown (location is off)',
           ...(day ? { today: [...day.events, ...day.reminders].length ? [...day.events, ...day.reminders] : 'nothing planned' } : {}),
@@ -699,13 +699,13 @@ const KNOWLEDGE_TOOLS: Tool[] = [
   },
   {
     name: 'news',
-    usage: '{"topic"?: "world" | "tech" | "science" | "japan" | a subject}: the latest headlines from the user\'s news sources; say the two or three that matter, each with its source',
+    usage: '{"topic"?: "world" | "tech" | "science" | "japan" | a subject}: the latest headlines; say the two or three that matter, each with its source',
     async run(args, env) {
       const topic = text(args.topic ?? args.subject ?? args.query ?? args.about, 80);
-      const { items, failed } = await headlines(feedsById(env.settings.newsFeeds), { topic, limit: 6, now: env.now });
+      const { items, failed } = await headlines(NEWS_FEEDS, { topic, limit: 6, now: env.now });
       if (!items.length) {
         if (failed.length && !topic) throw new Error('the news sources didn\'t answer; is the phone offline?');
-        return { found: false, ...(topic ? { topic } : {}), note: 'nothing in today\'s headlines from their sources' };
+        return { found: false, ...(topic ? { topic } : {}), note: 'nothing in today\'s headlines' };
       }
       return {
         ...(topic ? { topic } : {}),

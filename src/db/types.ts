@@ -109,8 +109,6 @@ export type Settings = {
   lainMemory?: boolean;
   /** Android: draw Lain with the native renderer (as outside the app) or Three.js. */
   lainRenderer?: 'native' | 'three';
-  /** Lain's news sources (ids from src/lib/news.ts NEWS_FEEDS); empty or missing: the defaults. */
-  newsFeeds?: string[];
   /**
    * Phone: which model Lain uses. 'auto' (default): your computer's (Lain I/O Desktop) when it's
    * reachable, else the phone's. 'desktop': only the computer's. 'phone': only the phone's.

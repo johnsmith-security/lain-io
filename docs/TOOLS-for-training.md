@@ -217,7 +217,7 @@ Format per tool: name, arguments and what it does (the exact line the model sees
   Examples: “search the web for Godzilla Minus One” · “what's the capital of Australia” · “google the Rust programming language”
 - **`define`** {"word": word}: what a word means (Wiktionary)
   Examples: “what does ephemeral mean” · “define serendipity”
-- **`news`** {"topic"?: "world" | "tech" | "science" | "japan" | a subject}: the latest headlines from the user's news sources; say the two or three that matter, each with its source
+- **`news`** {"topic"?: "world" | "tech" | "science" | "japan" | a subject}: the latest headlines; say the two or three that matter, each with its source
   Examples: “what's the news” · “any tech news today” · “read me the headlines” · “what's happening in the world”
 
 ### Maths

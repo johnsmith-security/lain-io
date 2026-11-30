@@ -15,7 +15,7 @@ import { Eyebrow } from '../../ui/Eyebrow';
 import { ScreenScroll } from '../../ui/ScreenScroll';
 import { ScreenTitle } from '../../ui/ScreenTitle';
 import { ThemeChoice } from './ThemePreferences';
-import { EngineChoice, ModelChoice, NewsChoice, type ModelId } from './LainPreferences';
+import { EngineChoice, ModelChoice, type ModelId } from './LainPreferences';
 import { allowNotifications } from '../lain/assistant/tools';
 import { AccountSheets, type AccountSheet } from './AccountSheets';
 import { SettingGroup, SettingLink, SettingRow, rows } from './SettingRows';
@@ -105,7 +105,6 @@ export function SettingsScreen() {
       <ThemeChoice value={appTheme} onChange={(appTheme) => { chooseTheme(appTheme).catch(showError('Theme', 'Could not save.')); }} />
       <AssistantChoice settings={settings ?? null} save={save} />
       <DesktopChoice />
-      <NewsChoice value={settings?.newsFeeds} onChange={(newsFeeds) => save({ newsFeeds })} />
 
       <Eyebrow>PRIVACY & PRESENCE</Eyebrow>
       <SettingGroup>
